@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
-node --check Web/app.js
+for file in Web/*.js; do node --check "$file"; done
 node --test Tests/core.test.js
 work=$(mktemp -d "$PWD/.build/tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -20,6 +20,7 @@ swiftc Sources/LectureSpeech.swift Tests/StreamCheck.swift -o "$work/stream"
 if [[ "$*" == *window* ]]; then
   Scripts/build.sh test
   NOTE_THEME_TEST=1 NOTE_TEST="$work/themes" .build/NotetakerTest.app/Contents/MacOS/Notetaker
+  NOTE_DESK=1 NOTE_TEST="$work/desk" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   export NOTE_TEST="$work/notes" NOTE_AUDIO="$work/lecture.aiff"
   .build/NotetakerTest.app/Contents/MacOS/Notetaker
 fi

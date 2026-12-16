@@ -98,3 +98,61 @@ test("Comparison charts use the same horizontal samples", () => {
   p.compare.points[1][0] = 2;
   assert.throws(() => core.plot(p));
 });
+
+test("Keep the outline brief and preserve detail in concept cards", () => {
+  const b = core.outline({
+    points: ["One", "Two", "Three", "Four"],
+    terms: [
+      {
+        word: "One",
+        definition: "Meaning",
+        condition: "When",
+        example: "Application",
+        pitfall: "Common mistake",
+        formula: "a/b",
+      },
+    ],
+    diagram: {
+      kind: "piston",
+      direction: "compress",
+      title: "Compression",
+      script: "alert(1)",
+    },
+  });
+  assert.deepEqual(b.points, ["One", "Two", "Three"]);
+  assert.equal(b.terms[0].condition, "When");
+  assert.equal(b.terms[0].pitfall, "Common mistake");
+  assert.equal(b.terms[0].example, "Application");
+  assert.equal(b.terms[0].formula, "a/b");
+  assert.equal(b.diagram.direction, "compress");
+  assert.equal(b.diagram.script, undefined);
+});
+test("Reject unrecognized diagram types, malformed vectors and unbounded flow labels", () => {
+  assert.equal(core.diagram({ kind: "svg", content: "<svg/>" }), null);
+  assert.equal(
+    core.diagram({ kind: "process", labels: ["A", null, "B"] }),
+    null,
+  );
+  assert.equal(
+    core.diagram({ kind: "feedback", labels: ["1", "2", "3", "4", "5"] }).labels
+      .length,
+    4,
+  );
+  const b = core.diagram({
+    kind: "forces",
+    forces: [
+      null,
+      { name: "bad", angle: NaN },
+      { name: "N", angle: 450 },
+      { name: "mg", angle: -90 },
+    ],
+  });
+  assert.deepEqual(b.forces, [
+    { name: "N", angle: 90 },
+    { name: "mg", angle: -90 },
+  ]);
+  assert.equal(
+    core.diagram({ kind: "piston", direction: "other" }).direction,
+    "",
+  );
+});

@@ -10,13 +10,28 @@
     />
     <title>Notetaker</title>
     <link rel="stylesheet" href="katex/katex.min.css" />
+    <link rel="stylesheet" href="prosemirror.css" />
     <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="workspace.css" />
     <script src="katex/katex.min.js" defer></script>
     <script src="core.js" defer></script>
+    <script src="editor.js" defer></script>
+    <script src="diagrams.js" defer></script>
+    <script src="workspace.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
     <header>
+      <button
+        id="library"
+        class="icon-button"
+        aria-label="显示或隐藏笔记库"
+        aria-expanded="true"
+        aria-controls="sidebar"
+        title="显示或隐藏笔记库　⌘L"
+      >
+        <i data-i="sidebar"></i>
+      </button>
       <div class="mark">
         <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
           <path d="M2 8.5 13 13v14L2 22.4Zm28 0L19 13v14l11-4.6Z" />
@@ -26,16 +41,18 @@
         </svg>
         Notetaker
       </div>
-      <span class="divider"></span>
-      <button id="library" title="笔记库　⌘L">
-        <i data-i="books"></i>笔记库
-      </button>
+
       <div class="grow"></div>
       <button id="provider" title="模型设置">
         <span></span><i data-i="down"></i>
       </button>
-      <button id="import" class="outline" title="导入音频、视频或字幕　⌘O">
-        <i data-i="upload"></i>导入录音
+      <button
+        aria-label="导入录音"
+        id="import"
+        class="outline"
+        title="导入音频、视频或字幕　⌘O"
+      >
+        <i data-i="upload"></i><span>导入录音</span>
       </button>
       <button id="record" class="primary"><i data-i="mic"></i>开始录音</button>
       <span class="divider"></span>
@@ -49,81 +66,115 @@
         <i data-i="system"></i>
       </button>
       <div id="themeMenu" popover="auto"></div>
-      <button
-        id="settings"
-        class="icon-button"
-        title="设置　⌘,"
-        aria-label="设置"
-      >
-        <i data-i="settings"></i>
-      </button>
     </header>
-
-    <section class="heading">
-      <div class="titlebar">
-        <input
-          id="title"
-          aria-label="笔记标题"
-          maxlength="118"
-          placeholder="未命名课堂"
-        />
-        <button id="slides" title="附加可提取文字的 PDF">
-          <i data-i="attach"></i><span>添加课件</span>
-        </button>
-        <button id="export" title="导出 Markdown　⌘E">
-          <i data-i="download"></i>导出
-        </button>
-      </div>
-      <div class="meta">
-        <span><i data-i="calendar"></i><span id="stamp"></span></span>
-        <span><i data-i="language"></i><span id="language"></span></span>
-        <span id="badge"></span>
-        <span id="saved"></span>
-      </div>
-    </section>
-    <div class="columnheads grid">
-      <div>
-        <i data-i="list"></i>课堂大纲<span id="progress"></span>
-        <button id="suspend" class="small" hidden>暂停整理</button>
-        <button id="retry" class="small" hidden>继续整理</button>
-        <button class="small" id="follow" hidden>↓ 回到最新</button>
-      </div>
-      <div>
-        <i data-i="pen"></i>我的旁注
-        <button id="allnotes" class="small">
-          查看全部<i data-i="right"></i>
-        </button>
-      </div>
-    </div>
-    <main id="scroll">
-      <div id="outline"></div>
-      <div class="grid" id="pending" hidden>
-        <div><span class="pulse"></span>正在讲<span id="partial"></span></div>
-        <div>
-          <button id="early" class="add">
-            <i data-i="plus"></i>写下此刻的想法
+    <div id="desk">
+      <button id="shade" aria-label="关闭笔记库" hidden></button>
+      <aside id="sidebar" aria-label="笔记库">
+        <div class="side-head row">
+          <b>笔记库</b>
+          <div class="grow"></div>
+          <button
+            class="icon-button"
+            id="newFolder"
+            aria-label="新建文件夹"
+            title="新建文件夹"
+          >
+            <i data-i="folderPlus"></i>
           </button>
         </div>
+        <label class="search"
+          ><i data-i="search"></i
+          ><input
+            type="search"
+            placeholder="搜索笔记"
+            aria-label="搜索笔记"
+            id="findNote"
+        /></label>
+        <nav id="tree" aria-label="文件夹和笔记"></nav>
+        <footer>
+          <button id="sample"><i data-i="books"></i>示例笔记</button>
+          <button id="settings" title="设置　⌘,">
+            <i data-i="settings"></i>设置<kbd>⌘ ,</kbd>
+          </button>
+        </footer>
+      </aside>
+      <div id="page">
+        <section class="heading">
+          <div class="titlebar">
+            <input
+              id="title"
+              aria-label="笔记标题"
+              maxlength="118"
+              placeholder="未命名课堂"
+            />
+            <button id="slides" title="附加可提取文字的 PDF">
+              <i data-i="attach"></i><span>添加课件</span>
+            </button>
+            <button id="export" title="导出 Markdown　⌘E">
+              <i data-i="download"></i>导出
+            </button>
+          </div>
+          <div class="meta">
+            <span><i data-i="calendar"></i><span id="stamp"></span></span>
+            <span><i data-i="language"></i><span id="language"></span></span>
+            <span id="badge"></span>
+            <span id="saved"></span>
+          </div>
+        </section>
+        <div class="columnheads grid">
+          <div>
+            <i data-i="list"></i>课堂大纲<span id="progress"></span
+            ><button id="cards" class="small">
+              <i data-i="cards"></i>概念卡<span id="cardCount"></span>
+            </button>
+            <button id="suspend" class="small" hidden>暂停整理</button>
+            <button id="retry" class="small" hidden>继续整理</button>
+            <button class="small" id="follow" hidden>↓ 回到最新</button>
+          </div>
+          <div>
+            <i data-i="pen"></i>我的旁注
+            <button id="allnotes" class="small">
+              查看全部<i data-i="right"></i>
+            </button>
+          </div>
+        </div>
+        <main id="scroll">
+          <div id="outline"></div>
+          <div class="grid" id="pending" hidden>
+            <div>
+              <span class="pulse"></span>正在讲<span id="partial"></span>
+            </div>
+            <div>
+              <button id="early" class="add">
+                <i data-i="plus"></i>写下此刻的想法
+              </button>
+            </div>
+          </div>
+        </main>
+        <section id="captions">
+          <div class="strip">
+            <i data-i="sound"></i>课堂字幕<span
+              class="mono"
+              id="duration"
+            ></span>
+            <div class="grow"></div>
+            <button id="pause" class="small" hidden>停止回放</button>
+            <button id="return" class="small" hidden>↓ 回到实时</button>
+            <button
+              id="fold"
+              class="icon-button"
+              aria-label="收起或展开字幕"
+              aria-expanded="true"
+              aria-controls="lines"
+            >
+              <i data-i="down"></i>
+            </button>
+          </div>
+          <div id="lines"></div>
+        </section>
       </div>
-    </main>
-    <section id="captions">
-      <div class="strip">
-        <i data-i="sound"></i>课堂字幕<span class="mono" id="duration"></span>
-        <div class="grow"></div>
-        <button id="pause" class="small" hidden>停止回放</button>
-        <button id="return" class="small" hidden>↓ 回到实时</button>
-        <button
-          id="fold"
-          class="icon-button"
-          aria-label="收起或展开字幕"
-          aria-expanded="true"
-          aria-controls="lines"
-        >
-          <i data-i="down"></i>
-        </button>
-      </div>
-      <div id="lines"></div>
-    </section>
+    </div>
+    <div id="format" role="toolbar" aria-label="编辑选中文字" hidden></div>
     <aside id="editor" hidden>
       <div class="row">
         <i data-i="pen"></i>

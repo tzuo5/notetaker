@@ -19,6 +19,19 @@ struct Library {
     guard UUID(uuidString: id) != nil else { throw Problem("无效的笔记编号") }
     return root.appendingPathComponent(id, isDirectory: true)
   }
+  // A folder only groups notebook IDs. Renaming or removing it never touches recordings.
+  private var shelfURL: URL { root.appendingPathComponent("shelf.json") }
+  func shelf() -> Object {
+    guard let data = try? Data(contentsOf: shelfURL),
+      let value = try? JSONSerialization.jsonObject(with: data) as? Object
+    else { return [:] }
+    return value
+  }
+  func saveShelf(_ value: Object) throws {
+    try files.createDirectory(
+      at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    try JSONSerialization.data(withJSONObject: value).write(to: shelfURL, options: .atomic)
+  }
   func make() throws -> String {
     let id = UUID().uuidString
     try files.createDirectory(

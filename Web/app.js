@@ -3,6 +3,14 @@ const $ = (id) => document.getElementById(id);
 const mac = (method, data = {}) =>
   window.webkit.messageHandlers.mac.postMessage({ method, ...data });
 const paths = {
+  sidebar: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16",
+  folder: "M3 7V5q0-1 1-1h5l2 3h9q1 0 1 1v10q0 2-2 2H5q-2 0-2-2ZM3 9h18",
+  folderPlus:
+    "M3 7V5q0-1 1-1h5l2 3h9q1 0 1 1v10q0 2-2 2H5q-2 0-2-2ZM9 14h6m-3-3v6",
+  search: "M17 10a7 7 0 11-14 0 7 7 0 1114 0ZM15 15l6 6",
+  tray: "M3 13l4-8h10l4 8v6H3zM3 13h6l1 3h4l1-3h6",
+  file: "M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h5",
+  cards: "M3 8h15v12H3zM6 5h15v12",
   books: "M4 4h4v16H4zM10 4h3v16h-3zM15 5l3-1 4 15-3 1z",
   upload: "M12 15V3M7 8l5-5 5 5M4 14v6h16v-6",
   download: "M12 3v12M7 10l5 5 5-5M4 16v4h16v-4",
@@ -102,8 +110,7 @@ let doc,
   saveTimer,
   toastTimer,
   editor,
-  selection,
-  tip;
+  selection;
 let follow = true,
   captionFollow = true,
   playing = false,
@@ -161,11 +168,15 @@ function sample() {
       "Split the shape into a rectangle and a triangle. That gives us thirty-two meters.",
     ],
     [21, "Now look at the slope of this line. It gives the acceleration."],
+    [
+      26,
+      "On a level track, weight and normal force balance. The forward driving force exceeds resistance.",
+    ],
   ].map(([start, text], i) => ({
     start,
     text,
     end: start + 5,
-    block: ["a", "a", "b", "b", "c"][i],
+    block: ["a", "a", "b", "b", "c", "d"][i],
   }));
   return {
     id: "sample",
@@ -173,7 +184,7 @@ function sample() {
     date: Date.now(),
     language: "en-zh",
     captions,
-    duration: 26,
+    duration: 31,
     notes: [
       {
         id: "demo",
@@ -197,6 +208,10 @@ function sample() {
           {
             word: "加速度",
             definition: "速度随时间的变化率，也是速度–时间图中曲线的斜率。",
+            condition: "加速度恒定时，任意时间段的平均加速度都等于瞬时加速度。",
+            example: "列车用 4 秒从 2 m/s 加速到 14 m/s，速度每秒增加 3 m/s。",
+            formula: "a=\\frac{v-v_0}{t}=3\\,\\mathrm{m/s^2}",
+            pitfall: "斜率表示加速度，曲线下的有向面积表示位移。",
           },
         ],
         formula:
@@ -214,6 +229,11 @@ function sample() {
           {
             word: "位移",
             definition: "位置的变化量，Δx = x₂ − x₁。它包含方向，单位为米。",
+            condition: "先约定正方向。速度为负的区间，图像在时间轴下方。",
+            example:
+              "前 4 秒，矩形面积为 8 m，三角形面积为 24 m，两者相加得到 32 m。",
+            formula: "\\Delta x=\\int_0^T v(t)\\,dt",
+            pitfall: "若中途反向，路程要累加每段位移的绝对值。",
           },
         ],
         formula:
@@ -240,6 +260,22 @@ function sample() {
         points: ["速度每秒增加 3 m/s，斜率保持不变。"],
         formula: "a = \\frac{14-2}{4} = 3\\;\\mathrm{m/s^2}",
       },
+      {
+        id: "d",
+        start: 26,
+        title: "列车受力分析",
+        points: ["竖直方向平衡。牵引力大于阻力，合力沿前进方向。"],
+        diagram: {
+          kind: "forces",
+          title: "水平轨道上的列车",
+          forces: [
+            { name: "N", angle: 90 },
+            { name: "mg", angle: -90 },
+            { name: "牵引力", angle: 0 },
+            { name: "阻力", angle: 180 },
+          ],
+        },
+      },
     ],
   };
 }
@@ -252,7 +288,10 @@ function persist() {
   const id = doc.id;
   return mac("save", { id, document: doc })
     .then(() => {
-      if (doc.id === id) $("saved").textContent = "已保存到本机";
+      if (doc.id === id) {
+        $("saved").textContent = "已保存到本机";
+        Workspace.current(doc);
+      }
     })
     .catch((e) => {
       $("saved").textContent = "保存失败";
@@ -292,70 +331,146 @@ function math(text, display = false) {
   }
   return el;
 }
-function rich(el, value, b) {
-  const terms = (b?.terms || [])
-    .filter((t) => t.word)
-    .sort((a, b) => b.word.length - a.word.length);
+function rich(el, value) {
   for (const [i, text] of String(value)
     .split(/\$([^$\n]{1,800})\$/g)
-    .entries()) {
-    if (i % 2) {
-      el.append(math(text));
-      continue;
-    }
-    let tail = text;
-    while (tail) {
-      let t,
-        at = Infinity;
-      for (const term of terms) {
-        const n = tail.indexOf(term.word);
-        if (n >= 0 && n < at) {
-          at = n;
-          t = term;
-        }
-      }
-      if (!t) {
-        el.append(tail);
-        break;
-      }
-      const word = action(
-        t.word + (t.pinned ? " ✦" : ""),
-        (e) => sticker(e.currentTarget, t, b),
-        "term",
-      );
-      el.append(tail.slice(0, at), word);
-      tail = tail.slice(at + t.word.length);
-    }
-  }
+    .entries())
+    el.append(i % 2 ? math(text) : text);
   return el;
+}
+function deck() {
+  return doc.blocks.flatMap((b) => (b.terms || []).map((t) => ({ b, t })));
+}
+function cardContent(b, t, box) {
+  const en = doc.language === "en-en";
+  const bar = mk("div", "row"),
+    word = mk("b", "", t.word);
+  const pin = action(
+    t.pinned ? "已钉住" : "钉住",
+    () => {
+      t.pinned = !t.pinned;
+      pin.textContent = t.pinned ? "已钉住" : "钉住";
+      pin.setAttribute("aria-pressed", String(t.pinned));
+      Workspace.refresh(b);
+      save();
+    },
+    "small",
+  );
+  pin.setAttribute("aria-pressed", String(!!t.pinned));
+  bar.append(word, mk("div", "grow"), pin);
+  const content = mk("div", "card-content");
+  content.append(bar, rich(mk("p", "definition"), t.definition));
+  function detail(label, text) {
+    if (text && text !== t.definition)
+      content.append(mk("h4", "", label), rich(mk("p"), text));
+  }
+  detail(en ? "Conditions" : "适用条件", t.condition);
+  if (t.formula || b.formula)
+    content.append(math(t.formula || b.formula, true));
+  const context = b.points?.find((p) => p.includes(t.word)) || b.points?.[0];
+  detail(
+    t.example ? (en ? "Example" : "课堂应用") : en ? "In context" : "课堂语境",
+    t.example || context,
+  );
+  detail(en ? "Watch for" : "易混点", t.pitfall);
+  const source =
+    doc.captions.find(
+      (c) =>
+        c.block === b.id && c.text.toLowerCase().includes(t.word.toLowerCase()),
+    ) || doc.captions.find((c) => c.block === b.id);
+  if (source) content.append(mk("blockquote", "", source.text.slice(0, 260)));
+  const locate = action(
+    "回到大纲  ·  " + Core.time(b.start),
+    () => {
+      if ($("dialog").open) close();
+      $("sticker").hidden = true;
+      jump(b, source ? doc.captions.indexOf(source) : undefined);
+    },
+    "small locate",
+  );
+  locate.append(icon("right"));
+  content.append(locate);
+  box.replaceChildren(content);
+}
+function showCards() {
+  const all = deck();
+  if (!all.length) return;
+  const panel = dialog("概念卡");
+  let index = 0,
+    onlyPinned = false;
+  const display = mk("div", "card-review"),
+    nav = mk("div", "row");
+  const count = mk("span", "hint"),
+    pins = action(
+      "只看钉住",
+      () => {
+        onlyPinned = !onlyPinned;
+        index = 0;
+        update();
+      },
+      "small",
+    );
+  const prev = action(
+      "上一张",
+      () => {
+        index--;
+        update();
+      },
+      "outline",
+    ),
+    next = action(
+      "下一张",
+      () => {
+        index++;
+        update();
+      },
+      "primary",
+    );
+  function update() {
+    const items = all.filter((item) => !onlyPinned || item.t.pinned);
+    index = Math.max(0, Math.min(index, items.length - 1));
+    prev.disabled = index === 0;
+    next.disabled = index >= items.length - 1;
+    count.textContent = items.length
+      ? index + 1 + " / " + items.length
+      : "0 / 0";
+    pins.setAttribute("aria-pressed", String(onlyPinned));
+    pins.textContent = onlyPinned ? "显示全部" : "只看钉住";
+    if (!items.length)
+      display.replaceChildren(mk("p", "hint", "还没有钉住的概念卡。"));
+    else {
+      const { b, t } = items[index];
+      cardContent(b, t, display);
+      display.querySelector(".small").addEventListener("click", () => {
+        if (onlyPinned) update();
+      });
+    }
+    $("dialog").scrollTop = 0;
+    display.scrollTop = 0;
+  }
+  nav.append(pins, count, mk("div", "grow"), prev, next);
+  panel.append(display, nav);
+  update();
 }
 function sticker(button, t, b) {
   const box = $("sticker"),
-    rect = button.getBoundingClientRect(),
-    bar = mk("div", "row");
-  tip = { button, t };
+    rect = button.getBoundingClientRect();
   box.hidden = false;
-  bar.append(
-    mk("b", "", t.word),
-    mk("div", "grow"),
-    action(
-      t.pinned ? "取消钉住" : "钉住",
-      () => {
-        t.pinned = !t.pinned;
-        button.textContent = t.word + (t.pinned ? " ✦" : "");
-        save();
-        box.hidden = true;
-      },
-      "small",
-    ),
-  );
-  box.replaceChildren(bar, rich(mk("p"), t.definition));
+  cardContent(b, t, box);
+  box.scrollTop = 0;
+  const below = rect.bottom + 9;
   box.style.left =
-    Math.min(innerWidth - 300, Math.max(12, rect.left - 18)) + "px";
+    Math.min(innerWidth - box.offsetWidth - 12, Math.max(12, rect.left - 18)) +
+    "px";
+  const top =
+    below + box.offsetHeight < innerHeight - 10
+      ? below
+      : rect.top - box.offsetHeight - 9;
   box.style.top =
-    (rect.bottom + box.offsetHeight + 10 < innerHeight
-      ? rect.bottom + 7
-      : rect.top - box.offsetHeight - 7) + "px";
+    Math.max(
+      12,
+      Math.min(innerHeight - box.offsetHeight - 12, top > 0 ? top : below),
+    ) + "px";
 }
 document.addEventListener("pointerdown", (e) => {
   if (!$("sticker").contains(e.target)) $("sticker").hidden = true;
@@ -474,6 +589,7 @@ function paintNotes(b) {
       },
       "note",
     );
+    if (n.excerpt) btn.prepend(mk("span", "excerpt", "“" + n.quote + "”"));
     if (n.messages.length)
       btn.append(mk("span", "source", n.messages.length + " 次追问　›"));
     side.append(btn);
@@ -490,74 +606,116 @@ function paintNotes(b) {
   side.append(add);
   side.onclick = () => edit(b);
 }
-function correct(b) {
-  const panel = dialog("校正课堂笔记");
-  panel.append(mk("blockquote", "", raw(b)));
-  const field = (name, initial, rows) => {
-    const label = mk("label", "field", name);
-    const input = mk("textarea");
-    input.rows = rows;
-    input.value = initial;
-    input.spellcheck = false;
-    label.append(input);
-    panel.append(label);
-    return input;
-  };
-  const points = field(
-    "要点 · 每行一条，行内公式用 $ 包围",
-    b.points.join("\n"),
-    5,
-  );
-  const formula = field("独立公式 · LaTeX", b.formula || "", 2);
+function equationDialog(initial, accept) {
+  const panel = dialog("编辑公式");
+  const field = mk("label", "field", "LaTeX · 清空内容可移除公式"),
+    input = mk("textarea");
+  input.value = initial;
+  input.spellcheck = false;
+  input.rows = 3;
+  field.append(input);
   const preview = mk("div", "formula-preview");
-  formula.oninput = () =>
+  input.oninput = () =>
     preview.replaceChildren(
-      ...(formula.value.trim() ? [math(formula.value.trim(), true)] : []),
+      ...(input.value.trim() ? [math(input.value.trim(), true)] : []),
     );
-  formula.oninput();
+  input.oninput();
   const bar = mk("div", "row");
   bar.append(
     mk("div", "grow"),
     action("取消", close),
     action(
-      "保存校正",
+      "保存公式",
       () => {
-        const lines = points.value
-          .split("\n")
-          .map((t) => t.trim())
-          .filter(Boolean);
-        if (!lines.length) return toast("请至少保留一条要点。");
-        const changed =
-          formula.value.trim() !== (b.formula || "") ||
-          lines.join("\n") !== b.points.join("\n");
-        if (changed) {
-          b.points = lines;
-          b.formula = formula.value.trim();
-          b.edited = true;
-          b.revision = (b.revision || 0) + 1;
-          // Never retain a plot based on a discarded equation.
-          if (b.graph) {
-            delete b.plot;
-            delete b.graph;
-            delete b.plotError;
-          }
-          paint(b);
-          save();
-        }
         close();
+        accept(input.value.trim());
       },
       "primary",
     ),
   );
-  panel.append(preview, bar);
+  panel.append(field, preview, bar);
+  input.focus();
 }
-function requestChart(b) {
-  b.graph =
-    "Draw the most informative stated relation. Where only a symbolic relation is available, use normalized axes and identify the illustration in the title. Never imply sample coordinates are measurements.";
-  b.plotError = false;
-  paint(b);
-  save();
-  queuePlot(b);
+const planned = new Map();
+function visualChanged(b, formula = false) {
+  if (formula) {
+    b.revision = (b.revision || 0) + 1;
+    delete b.plot;
+    delete b.graph;
+    delete b.plotError;
+  }
+  if (!formula && b.diagram) return;
+  const el = $("extras-" + b.id);
+  if (el) renderExtras(el, b);
+}
+function renderExtras(host, b) {
+  const i = doc.blocks.indexOf(b);
+  const prior = doc.blocks
+    .slice(Math.max(i - 3, 0), i)
+    .map((item) => planned.get(item.id));
+  const diagram = Diagrams.choose(b, prior);
+  planned.set(b.id, diagram?.kind);
+  const nodes = [];
+  if (b.formula) {
+    const eq = math(b.formula, true);
+    eq.tabIndex = 0;
+    eq.title = "双击编辑公式";
+    eq.ondblclick = () => editFormula(b);
+    eq.onkeydown = (e) => {
+      if (e.key === "Enter") editFormula(b);
+    };
+    nodes.push(eq);
+  }
+  if (diagram) {
+    const en = doc.language === "en-en";
+    const fig = mk("figure", "figure schematic");
+    const head = mk("div", "row");
+    const vector = ["forces", "incline"].includes(diagram.kind);
+    head.append(
+      mk("b", "", Diagrams.title(diagram, en)),
+      mk(
+        "span",
+        "hint",
+        vector
+          ? en
+            ? "Not to scale"
+            : "方向示意 · 非等比例"
+          : en
+            ? "Illustration"
+            : "原理示意",
+      ),
+    );
+    fig.append(head, Diagrams.draw(diagram, en));
+    nodes.push(fig);
+  }
+  if (b.graph) {
+    const fig = mk("div", "figure");
+    if (b.plot) fig.append(rich(mk("b"), b.plot.title), chart(b.plot));
+    else if (b.plotError) {
+      fig.append(
+        action(
+          "配图暂不可用 · 重试",
+          () => {
+            b.plotError = false;
+            renderExtras(host, b);
+            queuePlot(b);
+          },
+          "outline",
+        ),
+      );
+    } else fig.append(mk("div", "loader"), mk("span", "", "正在画图…"));
+    nodes.push(fig);
+  }
+  host.replaceChildren(...nodes);
+}
+function editFormula(b) {
+  equationDialog(b.formula || "", (value) => {
+    if (value === (b.formula || "")) return;
+    b.formula = value;
+    b.edited = true;
+    visualChanged(b, true);
+    save();
+  });
 }
 function paint(b) {
   let row = $("row-" + b.id);
@@ -569,68 +727,61 @@ function paint(b) {
     row.id = "row-" + b.id;
     $("outline").append(row);
   }
-  const body = mk("div"),
-    side = mk("div"),
-    head = mk("div", "row");
-  side.id = "side-" + b.id;
-  const i = doc.blocks.indexOf(b);
-  head.append(
-    mk("span", "num", String(i + 1).padStart(2, "0")),
-    rich(mk("h3"), b.title || "课堂原话"),
-  );
-  const time = action(Core.time(b.start), () => jump(b), "time");
-  time.title = "定位到原话";
-  if (b.points) {
-    if (!b.graph && b.formula && account.provider !== "local")
-      head.append(action("绘图", () => requestChart(b), "small"));
-    head.append(
-      action(b.edited ? "已校正" : "校正", () => correct(b), "small"),
+  // Late plot results must not rebuild an active editor or reset its selection.
+  if (Workspace.editing(b)?.isCurrent() && b.points) {
+    renderExtras($("extras-" + b.id), b);
+  } else {
+    const body = mk("div", "block-body"),
+      side = mk("div"),
+      head = mk("div", "row section-tools");
+    side.id = "side-" + b.id;
+    const num = mk(
+      "span",
+      "num",
+      String(doc.blocks.indexOf(b) + 1).padStart(2, "0"),
     );
+    const time = action(Core.time(b.start), () => jump(b), "time");
+    time.title = "定位到原话";
+    const host = mk("div", "prose");
+    const ready =
+      b.points || (!b.open && (account.provider === "local" || b.error));
+    if (ready) {
+      const formula = action("ƒx", () => editFormula(b), "small formula-tool");
+      formula.title = "添加或修改公式";
+      formula.setAttribute("aria-label", formula.title);
+      head.append(formula);
+    }
+    head.append(time);
+    body.append(num, head, host);
+    if (!ready) {
+      host.append(mk("h3", "", "课堂原话"), mk("p", "point", raw(b)));
+    }
+    if (!b.points && account.provider !== "local") {
+      if (b.error)
+        body.append(
+          action(
+            "整理失败 · 重试",
+            () => {
+              if (b.points) return;
+              pausedAI = false;
+              queueBlock(b);
+            },
+            "small danger",
+          ),
+        );
+      else body.append(mk("span", "hint", b.open ? "正在听…" : "正在整理…"));
+    }
+    const extras = mk("div", "extras");
+    extras.id = "extras-" + b.id;
+    body.append(extras);
+    row.replaceChildren(body, side);
+    if (ready) Workspace.mount(host, b);
+    renderExtras(extras, b);
+    paintNotes(b);
   }
-  head.append(time);
-  body.append(head);
-  for (const text of b.points || [raw(b)]) {
-    const p = mk("p", "point");
-    p.append(rich(mk("span"), text, b));
-    body.append(p);
-  }
-  if (b.formula) body.append(math(b.formula, true));
-  if (!b.points && account.provider !== "local") {
-    if (b.error)
-      body.append(
-        action(
-          "整理失败 · 重试",
-          () => {
-            pausedAI = false;
-            queueBlock(b);
-          },
-          "small danger",
-        ),
-      );
-    else
-      body.append(mk("span", "hint", mode && b.open ? "正在听…" : "等待整理"));
-  }
-  if (b.graph) {
-    const fig = mk("div", "figure");
-    if (b.plot) {
-      fig.append(rich(mk("b"), b.plot.title), chart(b.plot));
-    } else if (b.plotError)
-      fig.append(
-        action(
-          "图暂未生成 · 重试",
-          () => {
-            b.plotError = false;
-            paint(b);
-            queuePlot(b);
-          },
-          "outline",
-        ),
-      );
-    else fig.append(mk("div", "loader"), mk("span", "", "正在画图…"));
-    body.append(fig);
-  }
-  row.replaceChildren(body, side);
-  paintNotes(b);
+  const count = deck().length;
+  $("cardCount").textContent = count;
+  $("cards").hidden = !count;
   if (offset && top + offset <= box.getBoundingClientRect().top)
     box.scrollTop += row.offsetHeight - offset;
   else if (mode && follow) latest();
@@ -654,7 +805,8 @@ function newLine(c, index) {
   $("lines").append(row);
 }
 function latest() {
-  if (follow) $("scroll").scrollTop = $("scroll").scrollHeight;
+  if (follow && !document.activeElement.closest(".ProseMirror"))
+    $("scroll").scrollTop = $("scroll").scrollHeight;
 }
 function latestCaption() {
   if (captionFollow) $("lines").scrollTop = $("lines").scrollHeight;
@@ -753,12 +905,13 @@ function refresh() {
     account.provider === "sub"
       ? "OpenAI 订阅 · " + account.model.replace("gpt-", "")
       : providers[account.provider][0];
-  $("import").disabled = $("library").disabled = !!mode;
+  $("import").disabled = !!mode;
   $("record").disabled = !!mode && doc.textOnly;
   $("record").replaceChildren(
     icon(mode ? "stop" : "mic"),
     mode ? (mode === "record" ? "停止录音" : "停止转写") : "开始录音",
   );
+  $("record").setAttribute("aria-label", $("record").textContent);
   $("record").classList.toggle("recording", !!mode);
   $("pending").hidden = !mode;
   $("duration").textContent = Core.time(doc.duration);
@@ -788,7 +941,14 @@ function display(note) {
   clearTimeout(batchTimer);
   clearTimeout(saveTimer);
   saveTimer = null;
+  Workspace.dispose();
+  planned.clear();
   doc = note;
+  Workspace.current(doc);
+  $("cards").hidden = true;
+  for (const n of note.notes)
+    for (const m of n.messages)
+      if (!m.answer) m.answer = "上次回答中断，请重新提问。";
   selection = null;
   remaining = [];
   plots = [];
@@ -839,9 +999,12 @@ function edit(b, n) {
     draft: "",
     messages: [],
   };
+  if (b) Workspace.refresh(b);
   $("editor").hidden = false;
-  $("quote").textContent = editor.quote.slice(0, 240) || "正在讲";
-  $("editorTitle").textContent = "旁注　" + Core.time(editor.at);
+  $("quote").textContent =
+    (editor.excerpt ? editor.quote : editor.quote.slice(0, 240)) || "正在讲";
+  $("editorTitle").textContent =
+    (editor.excerpt ? "选文旁注　" : "旁注　") + Core.time(editor.at);
   $("draft").value = editor.draft;
   drawThread();
   $("draft").focus({ preventScroll: true });
@@ -881,7 +1044,10 @@ function endEdit() {
   editor = null;
   $("editor").hidden = true;
   const b = doc.blocks.find((b) => b.id === n.block);
-  if (b) paintNotes(b);
+  if (b) {
+    paintNotes(b);
+    Workspace.refresh(b);
+  }
   save();
 }
 $("draft").oninput = () => {
@@ -981,6 +1147,7 @@ function seal(b) {
   clearTimeout(batchTimer);
   b.open = false;
   if (account.provider !== "local" && !pausedAI) queueBlock(b);
+  else if (account.provider === "local") paint(b);
 }
 function append(c) {
   let b = doc.blocks.at(-1);
@@ -1045,6 +1212,7 @@ async function pump() {
         slides: Core.relevant(doc.slides?.pages || [], transcript),
       });
       if (g !== generation) return;
+      if (b.edited) continue;
       Object.assign(b, Core.outline(answer));
       b.error = false;
       paint(b);
@@ -1108,6 +1276,10 @@ $("retry").onclick = () => {
   pump();
 };
 function fromMac(event, d) {
+  if (event === "zoom") {
+    Workspace.scale(d);
+    return;
+  }
   if (event === "action") {
     if (!$("dialog").open) $(d).click();
     return;
@@ -1346,7 +1518,7 @@ function settings() {
     '<label class="field">授课语言 → 笔记语言<select id="lang"></select></label><label class="field">AI 服务<select id="service"></select></label><label class="field">模型<input id="model" autocomplete="off"></label><label class="field">Base URL<input id="endpoint" autocomplete="off" spellcheck="false"></label><label class="field">API Key<input type="password" id="key" placeholder="留空沿用当前地址的钥匙串密钥" autocomplete="off"></label><label id="removeRow"><input type="checkbox" id="remove"> 移除此地址保存的密钥</label><p id="explain" class="hint"></p><div class="row"><button id="test" class="outline">测试已保存的连接</button><div class="grow"></div><button id="apply" class="primary">保存设置</button></div>';
   const appearance = mk("div", "appearance-field", "外观");
   appearance.append(themeChoices());
-  panel.prepend(appearance);
+  panel.prepend(appearance, Workspace.scaleControls());
   for (const [value, label] of Object.entries(languages))
     $("lang").add(new Option(label, value));
   for (const [value, [label]] of Object.entries(providers))
@@ -1413,68 +1585,6 @@ function settings() {
   };
 }
 $("settings").onclick = $("provider").onclick = settings;
-$("library").onclick = async () => {
-  const data = await mac("list"),
-    panel = dialog("笔记库");
-  for (const entry of data) {
-    const row = mk("div", "row");
-    const btn = action(
-      entry.title || "未命名课堂",
-      async () => {
-        close();
-        if (!(await readyToLeave())) return;
-        display(await mac("load", { id: entry.id }));
-      },
-      "wide",
-    );
-    btn.append(
-      mk(
-        "span",
-        "",
-        new Date(entry.updated * 1000).toLocaleString("zh-CN") +
-          " · " +
-          entry.count +
-          " 个段落",
-      ),
-    );
-    row.append(
-      btn,
-      action(
-        "移除",
-        async () => {
-          if (
-            pumping ||
-            plotBusy ||
-            editor ||
-            mode ||
-            doc.notes.some((n) => n.messages.some((m) => !m.answer))
-          )
-            return toast("请先完成当前编辑。");
-          if (await mac("delete", { id: entry.id })) {
-            row.remove();
-            if (entry.id === doc.id) display(sample());
-          }
-        },
-        "small danger",
-      ),
-    );
-    panel.append(row);
-  }
-  if (!data.length)
-    panel.append(
-      mk("p", "hint", "开始录音或导入文件后，笔记会自动保存在这里。"),
-    );
-  panel.append(
-    action(
-      "查看示例笔记",
-      async () => {
-        close();
-        if (await readyToLeave()) display(sample());
-      },
-      "outline",
-    ),
-  );
-};
 $("allnotes").onclick = () => {
   const panel = dialog("我的旁注");
   if (!doc.notes.length)
@@ -1499,13 +1609,21 @@ $("allnotes").onclick = () => {
 $("export").onclick = () => {
   const md = ["# " + doc.title, ""];
   for (const b of doc.blocks) {
+    const [heading, ...lines] = NotebookEditor.markdown(b);
     md.push(
-      "## " + Core.time(b.start) + " " + (b.title || "课堂原话"),
+      "## " + Core.time(b.start) + " " + heading,
       "",
-      ...(b.points || [raw(b)]).map((p) => "- " + p),
+      ...(lines.length ? lines : [raw(b)]).map((p) => "- " + p),
       "",
     );
     if (b.formula) md.push("$$", b.formula, "$$", "");
+    const spec = Diagrams.choose(b);
+    if (spec)
+      md.push(
+        "**示意图 · " + Diagrams.title(spec, doc.language === "en-en") + "**",
+        spec.labels.join(" → "),
+        "",
+      );
     if (b.plot)
       md.push(
         "**" + b.plot.title + "**",
@@ -1525,8 +1643,18 @@ $("export").onclick = () => {
         "",
       );
     for (const t of b.terms || [])
-      if (t.pinned) md.push("> " + t.word + " · " + t.definition, "");
+      if (t.pinned)
+        md.push(
+          "> " +
+            t.word +
+            " · " +
+            [t.definition, t.condition, t.example, t.pitfall]
+              .filter(Boolean)
+              .join(" "),
+          "",
+        );
     for (const n of doc.notes.filter((n) => n.block === b.id)) {
+      if (n.excerpt) md.push("> 选文　" + n.quote, "");
       for (const m of n.messages)
         md.push(
           "> 我　" + m.question,
@@ -1550,13 +1678,11 @@ async function init() {
   $("themeMenu").append(mk("div", "hint", "外观"), themeChoices());
   account = info.account;
   canSub = info.codex;
+  Workspace.init(info);
   let last = info.library[0];
   if (last) {
     try {
       const note = await mac("load", { id: last.id });
-      for (const n of note.notes)
-        for (const m of n.messages)
-          if (!m.answer) m.answer = "上次回答中断，请重新提问。";
       display(note);
       return;
     } catch (e) {

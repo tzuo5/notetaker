@@ -16,7 +16,7 @@ const Core = (() => {
       ? value.points
           .map((p) => short(p))
           .filter(Boolean)
-          .slice(0, 8)
+          .slice(0, 3)
       : [];
     if (!points.length) throw Error("没有收到有效要点");
     const terms = (Array.isArray(value.terms) ? value.terms : [])
@@ -25,6 +25,10 @@ const Core = (() => {
       .map((t) => ({
         word: short(t.word, 64),
         definition: short(t.definition, 700),
+        condition: short(t.condition, 420),
+        example: short(t.example, 600),
+        pitfall: short(t.pitfall, 400),
+        formula: short(t.formula, 500),
       }));
     return {
       title: short(value.title, 90) || "课堂要点",
@@ -32,6 +36,55 @@ const Core = (() => {
       terms,
       formula: short(value.formula, 800),
       graph: short(value.graph, 350),
+      diagram: diagram(value.diagram),
+    };
+  }
+  function diagram(value) {
+    if (
+      !value ||
+      ![
+        "inverting",
+        "noninverting",
+        "summing",
+        "differential",
+        "integrator",
+        "differentiator",
+        "activeLowpass",
+        "divider",
+        "rc",
+        "series",
+        "parallel",
+        "piston",
+        "forces",
+        "incline",
+        "spring",
+        "process",
+        "cycle",
+        "feedback",
+        "tree",
+      ].includes(value.kind)
+    )
+      return null;
+    const labels = (Array.isArray(value.labels) ? value.labels : [])
+      .map((v) => short(v, 34))
+      .slice(0, 4);
+    if (
+      ["process", "cycle", "feedback", "tree"].includes(value.kind) &&
+      (labels.length < 3 || labels.some((x) => !x))
+    )
+      return null;
+    const forces = (Array.isArray(value.forces) ? value.forces : [])
+      .filter((f) => f && short(f.name) && Number.isFinite(f.angle))
+      .slice(0, 6)
+      .map((f) => ({ name: short(f.name, 15), angle: f.angle % 360 }));
+    return {
+      kind: value.kind,
+      title: short(value.title, 65),
+      labels,
+      forces,
+      direction: ["compress", "expand"].includes(value.direction)
+        ? value.direction
+        : "",
     };
   }
   function plot(value) {
@@ -135,6 +188,15 @@ const Core = (() => {
       throw Error("请使用带时间戳的 UTF-8 VTT 或 SRT 字幕，最多 18000 条。");
     return cues.sort((a, b) => a.start - b.start);
   }
-  return { readJSON, outline, plot, relevant, time, nearest, subtitles };
+  return {
+    readJSON,
+    outline,
+    diagram,
+    plot,
+    relevant,
+    time,
+    nearest,
+    subtitles,
+  };
 })();
 if (typeof module !== "undefined") module.exports = Core;

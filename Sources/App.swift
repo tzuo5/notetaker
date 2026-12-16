@@ -18,10 +18,33 @@ private enum Appearance: String {
 // buttons and selectable lecture text retain the usual WebKit behavior.
 final class NotebookView: WKWebView {
   var dragAreas: [NSRect] = []
+  var onZoom: ((Int) -> Void)?
+
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    let flags = event.modifierFlags
+    if flags.contains(.command), flags.intersection([.control, .option]).isEmpty {
+      switch event.charactersIgnoringModifiers {
+      case "+", "=":
+        onZoom?(1)
+        return true
+      case "-":
+        onZoom?(-1)
+        return true
+      case "0":
+        onZoom?(0)
+        return true
+      default: break
+      }
+    }
+    return super.performKeyEquivalent(with: event)
+  }
 
   override func mouseDown(with event: NSEvent) {
     var point = convert(event.locationInWindow, from: nil)
     if !isFlipped { point.y = bounds.height - point.y }
+    // WebKit reports the draggable parts of the toolbar in CSS pixels.
+    point.x /= pageZoom
+    point.y /= pageZoom
     guard dragAreas.contains(where: { $0.contains(point) }) else {
       super.mouseDown(with: event)
       return
@@ -46,6 +69,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
   var speech: LectureSpeech?
   var capturing: String?
   private var closing = false
+  private var zoom = UserDefaults.standard.object(forKey: "zoomPercent") as? Int ?? 100
   private var appearance =
     Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
 
@@ -72,6 +96,9 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     config.websiteDataStore = .nonPersistent()
     config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "mac")
     web = NotebookView(frame: .zero, configuration: config)
+    zoom = min(150, max(75, zoom))
+    web.pageZoom = CGFloat(zoom) / 100
+    web.onZoom = { [weak self] step in self?.adjustZoom(step) }
     web.underPageBackgroundColor = paper
     web.navigationDelegate = self
     window = NSWindow(
@@ -128,12 +155,26 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
         ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
       ])
+    menu(
+      "显示",
+      [("放大", "increaseZoom:", "+"), ("缩小", "decreaseZoom:", "-"), ("实际大小", "resetZoom:", "0")])
     menu("窗口", [("最小化", "performMiniaturize:", "m"), ("缩放", "performZoom:", "")])
     NSApp.mainMenu = top
   }
   @objc func preferences(_ sender: Any?) { emit("action", "settings") }
   @objc func openAudio(_ sender: Any?) { emit("action", "import") }
   @objc func history(_ sender: Any?) { emit("action", "library") }
+  @objc func increaseZoom(_ sender: Any?) { adjustZoom(1) }
+  @objc func decreaseZoom(_ sender: Any?) { adjustZoom(-1) }
+  @objc func resetZoom(_ sender: Any?) { adjustZoom(0) }
+  private func adjustZoom(_ step: Int) {
+    let stops = [75, 80, 90, 100, 110, 120, 130, 140, 150]
+    let index = stops.firstIndex(of: zoom) ?? 3
+    zoom = step == 0 ? 100 : stops[min(stops.count - 1, max(0, index + step.signum()))]
+    UserDefaults.standard.set(zoom, forKey: "zoomPercent")
+    web.pageZoom = CGFloat(zoom) / 100
+    emit("zoom", zoom)
+  }
   @objc func exportNote(_ sender: Any?) { emit("action", "export") }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     NSApp.terminate(nil)
@@ -198,10 +239,18 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     case "boot":
       return [
         "library": library.list(),
+        "shelf": library.shelf(),
+        "zoom": zoom,
         "appearance": appearance.rawValue,
         "account": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Account.current)),
         "codex": CodexText.executable != nil,
       ] as Object
+    case "zoom":
+      adjustZoom(params["step"] as? Int ?? 0)
+      return zoom
+    case "shelf":
+      guard let shelf = params["shelf"] as? Object else { throw Problem("缺少文件夹信息") }
+      try library.saveShelf(shelf)
     case "appearance":
       guard let selected = Appearance(rawValue: str("value")) else { throw Problem("未知外观") }
       appearance = selected

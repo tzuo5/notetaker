@@ -4,9 +4,15 @@ import WebKit
 
 extension App {
   func runIntegration() {
+    if ProcessInfo.processInfo.environment["NOTE_INTERACTIVE"] == "1",
+      ProcessInfo.processInfo.environment["NOTE_TEST"] != nil
+    {
+      return
+    }
+    let checkWorkspace = ProcessInfo.processInfo.environment["NOTE_DESK"] == "1"
     let checkThemes = ProcessInfo.processInfo.environment["NOTE_THEME_TEST"] == "1"
     guard let directory = ProcessInfo.processInfo.environment["NOTE_TEST"],
-      checkThemes || ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
+      checkThemes || checkWorkspace || ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
     else { exit(2) }
     let target = URL(fileURLWithPath: directory)
     if ProcessInfo.processInfo.environment["NOTE_LIGHT"] == "1" {
@@ -29,13 +35,215 @@ extension App {
       }
       do {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        if ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" || checkThemes {
+        if ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" || checkThemes || checkWorkspace {
           try Account().store(key: "", remove: false)
         } else {
           try Account(provider: "local", model: "local").store(key: "", remove: false)
         }
         await wait(1600)
         print(try await js("document.title"))
+        if checkWorkspace {
+          guard let window = web.window else { throw Problem("Missing window") }
+          window.setContentSize(NSSize(width: 1180, height: 800))
+          func run(_ code: String) async throws {
+            _ = try await js(code + ";'done'")
+            await wait(120)
+          }
+          func check(_ value: String) async throws {
+            let result = try await js("!!(" + value + ")")
+            if result != "1" {
+              throw Problem(
+                "Check failed: " + value + " " + (try await js("$('toast').textContent")))
+            }
+          }
+          let identifier = try library.make()
+          try await run(
+            """
+            display(sample()); doc.id='\(identifier)';persist();
+            if($('sidebar').hidden)$('library').click();
+            $('newFolder').click(); $('folderName').value='物理学';$('panel').querySelector('.primary').click()
+            """)
+          try await check("document.querySelector('.folder-head').innerText.includes('物理学')")
+          try await run(
+            "document.querySelector('.file-row .more').click();$('destination').selectedIndex=1;$('panel').querySelector('.primary').click()"
+          )
+          try await check("document.querySelector('.folder .file-row [aria-current=page]')")
+          try await run(
+            """
+              const active=Workspace.editing(doc.blocks[0]);
+              const start=active.view.state.doc.child(0).nodeSize+1;
+            """)
+          // Exercise WebKit click, shift-click and drag selection inside the test view.
+          let bounds = try await web.evaluateJavaScript(
+            """
+            (() => {
+              const a = active.view.coordsAtPos(start), b = active.view.coordsAtPos(start+5);
+              return [a.left+1, b.left-1, (a.top+a.bottom)/2];
+            })()
+            """)
+          guard let coords = bounds as? [Double], coords.count == 3 else {
+            throw Problem("Missing text position")
+          }
+          @MainActor func mouse(_ kind: NSEvent.EventType, at x: Double, extend: Bool = false)
+            async throws
+          {
+            let point = NSPoint(x: x, y: web.bounds.height - coords[2])
+            guard
+              let event = NSEvent.mouseEvent(
+                with: kind, location: point, modifierFlags: extend ? [.shift] : [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil,
+                eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseUp ? 0 : 1)
+            else { throw Problem("Missing mouse event") }
+            switch kind {
+            case .leftMouseDown: web.mouseDown(with: event)
+            case .leftMouseUp: web.mouseUp(with: event)
+            default: web.mouseDragged(with: event)
+            }
+            await wait(65)
+          }
+          let selected = "!$('format').hidden && active.quote()?.quote==='已知初速度'"
+          for i in 0...1 {
+            try await mouse(.leftMouseDown, at: coords[i], extend: i == 1)
+            try await mouse(.leftMouseUp, at: coords[i], extend: i == 1)
+          }
+          await wait(180)
+          try await check(selected)
+          try await mouse(.leftMouseDown, at: coords[1])
+          try await mouse(.leftMouseUp, at: coords[1])
+          try await check("!active.quote() && $('format').hidden")
+          try await mouse(.leftMouseDown, at: coords[0])
+          try await mouse(.leftMouseDragged, at: (coords[0] + coords[1]) / 2)
+          try await mouse(.leftMouseDragged, at: coords[1])
+          try await mouse(.leftMouseUp, at: coords[1])
+          await wait(180)
+          try await check(selected)
+          print("SHIFT CLICK AND DRAG OK")
+          try await run(
+            """
+              const dock=$('format');
+              for(const cls of ['.bold','.italic','.underline','.highlight-sky'])dock.querySelector(cls).click();
+              dock.querySelector('.ink-mode').click();dock.querySelector('.ink-violet').click()
+            """)
+          try await check(
+            "active.active('bold') && active.active('italic') && active.active('underline') && active.active('ink') && active.active('highlight')"
+          )
+          try await shot("format")
+          try await run("dock.querySelector('.comment').click()")
+          try await check("editor?.quote==='已知初速度' && editor.anchor.from===start")
+          try await run(
+            """
+              $('draft').value='换一个初速度，面积如何变化？';
+              $('draft').oninput();$('keep').click();
+              const excerpt=doc.notes.find(n=>n.excerpt);
+              active.view.dispatch(active.view.state.tr.insertText('题设：',start));
+              active.view.dispatch(active.view.state.tr.delete(start,start+1));
+              paint(doc.blocks[0]);persist()
+            """)
+          try await check(
+            "excerpt.anchor.from===start+2 && document.querySelector('.annotated') && doc.blocks[0].points[0].includes('$v_0') && Workspace.editing(doc.blocks[0])===active"
+          )
+          try await run("$('cards').click();document.querySelector('.card-review .small').click()")
+          try await check(
+            "doc.blocks[0].terms[0].pinned && document.querySelector('.card-review').innerText.includes('易混点')"
+          )
+          try await shot("deck")
+          try await run("close();persist()")
+          print("EDITOR OK")
+          web.reload()
+          await wait(1200)
+          try await check(
+            "doc.id==='\(identifier)' && document.querySelector('.folder .file-row') && document.querySelector('.annotated') && document.querySelector('.ink-violet') && doc.blocks[0].terms[0].pinned"
+          )
+          try await run(
+            """
+              const again=Workspace.editing(doc.blocks[0]);
+              const note=doc.notes.find(n=>n.excerpt);
+              again.view.dispatch(again.view.state.tr.delete(note.anchor.from,note.anchor.to))
+            """)
+          try await check(
+            "!note.anchor && note.quote==='已知初速度' && document.querySelector('.excerpt').textContent.includes(note.quote)"
+          )
+          try await run(
+            "document.querySelector('.folder-head .more').click();$('folderName').value='物理';document.querySelector('#panel .primary').click()"
+          )
+          try await check("document.querySelector('.folder-head .tree-name').textContent==='物理'")
+          try await run(
+            "document.querySelector('.folder-head .more').click();document.querySelector('#panel .danger').click()"
+          )
+          try await check(
+            "document.querySelector('.file-row') && document.querySelectorAll('.folder').length===1"
+          )
+          try await run("$('library').click()")
+          try await check("$('sidebar').hidden")
+          try await run(
+            "$('library').click();$('settings').click();document.querySelector('.scale-controls button:last-child').click()"
+          )
+          guard abs(web.pageZoom - 1.1) < 0.001 else { throw Problem("Zoom failed") }
+          try await check("$('scaleValue').textContent==='110%'")
+          try await run("$('scaleValue').click();close()")
+          print("FOLDERS OK")
+          try await run(
+            """
+              const lecture=sample();
+              lecture.title='工程原理 · 图解课堂';
+              lecture.notes=[];
+              lecture.blocks=[
+                {id:'p1',start:0,title:'反相积分器',points:['电容位于反馈支路。']},
+                {id:'p2',start:10,title:'活塞压缩',points:['压缩气体时，体积变小。']},
+                {id:'p3',start:20,title:'沿斜面下滑',points:['重力竖直向下，滑动摩擦力沿斜面向上。'],diagram:{kind:'incline',forces:[{name:'mg',angle:-90},{name:'N',angle:115},{name:'f',angle:25}]}},
+                {id:'p4',start:30,title:'反馈控制',points:['输出经测量后反馈。'],diagram:{kind:'feedback',labels:['比较器','控制器','被控对象','测量环节']}}
+              ];
+              lecture.captions=lecture.blocks.map(({id,start},i)=>({
+                block:id, start, end:start+10, text:[
+                  'The capacitor is in the feedback branch of the integrator.',
+                  'Pushing the piston down reduces the volume of the gas.',
+                  'As the block slides down the incline, friction acts up the slope.',
+                  'We measure the output and feed it back to the comparator.'
+                ][i]
+              }));
+              lecture.duration=40;display(lecture)
+            """)
+          try await check(
+            "document.querySelectorAll('.schematic svg').length===4 && !document.querySelector('.plot-request')"
+          )
+          for i in 1...4 {
+            try await run("$('scroll').scrollTop=$('row-p\(i)').offsetTop")
+            try await shot("diagram-\(i)")
+          }
+          try await run(
+            """
+              const specimens=Diagrams.kinds.map(kind=>Diagrams.draw(Core.diagram({kind,labels:['A','B','C','D']})));
+            """)
+          try await check(
+            "specimens.every(svg=>svg.children.length>1&&!/NaN|undefined|Infinity/.test(svg.outerHTML))"
+          )
+          window.setContentSize(NSSize(width: 870, height: 610))
+          try await run("for(let i=0;i<5;i++)mac('zoom',{step:1})")
+          await wait(300)
+          try await shot("zoom")
+          try await check(
+            "document.body.scrollWidth<=innerWidth+1 && $('scroll').scrollWidth<=$('scroll').clientWidth+1"
+          )
+          try await run("mac('zoom',{step:0})")
+          guard abs(web.pageZoom - 1) < 0.001 else { throw Problem("Reset zoom failed") }
+          window.setContentSize(NSSize(width: 1180, height: 630))
+          try await run(
+            """
+            const gallery = document.createElement('section');
+            gallery.style.cssText='position:fixed;inset:0;z-index:1000;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;padding:26px;background:var(--bg)';
+            for (const figure of document.querySelectorAll('.figure.schematic')) {
+              const copy=figure.cloneNode(true);
+              copy.style.margin='0';
+              gallery.append(copy);
+            }
+            document.body.append(gallery)
+            """)
+          try await check("gallery.children.length===4 && gallery.scrollHeight <= innerHeight+1")
+          try await shot("diagrams")
+          print("DIAGRAMS AND ZOOM OK")
+          exit(0)
+        }
         if checkThemes {
           guard let window = web.window else { throw Problem("Missing window") }
           window.setContentSize(NSSize(width: 1180, height: 800))
@@ -133,9 +341,6 @@ extension App {
             _ = try await js(
               "for(let b of doc.blocks)if(b.graph&&!b.plot){b.plotError=false;queuePlot(b)};'plots'"
             )
-          }
-          if ProcessInfo.processInfo.environment["NOTE_CHART"] == "1" {
-            _ = try await js("if(!doc.blocks[0].graph)requestChart(doc.blocks[0]);'plot'")
           }
         } else {
           try await shot("sample")
