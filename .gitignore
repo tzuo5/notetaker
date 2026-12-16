@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+dist/
+node_modules/
+*.app/
+*.zip
+*.dmg
+*.caf
+*.wav
+*.m4a
+*.mp3
+*.mp4
+*.mov
+.env*

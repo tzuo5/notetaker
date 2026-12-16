@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="482" viewBox="0 0 840 482" role="img" aria-labelledby="title desc">
+  <title id="title">匀加速运动中，位移等于速度曲线下的有向面积</title>
+  <desc id="desc">先显示位移计算。图框内显示正在画图时，下一条笔记继续出现。图中速度从每秒 2 米线性增加到每秒 14 米，四秒内位移为长方形的 8 米加三角形的 24 米，共 32 米。</desc>
+  <style>
+    text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif; fill: #1b3046 }
+    .math { font-family: "STIX Two Text", "Times New Roman", serif; font-size: 28px }
+    .tick { font-size: 15px; font-variant-numeric: tabular-nums }
+    .axis { font-size: 16px; font-weight: 500 }
+    .label { font-size: 17px; font-weight: 600 }
+    .teal { fill: #006658 }
+    .blue { fill: #2552a6 }
+    @media (prefers-reduced-motion: reduce) {
+      #graph, #next { visibility: visible !important }
+      #waiting { display: none }
+    }
+  </style>
+  <rect width="840" height="482" rx="14" fill="#fff"/>
+  <text x="30" y="46" class="math">Δx = v₀T + ½ aT² = <tspan class="teal">8 m</tspan> + <tspan class="blue">24 m</tspan> = <tspan font-weight="bold">32 m</tspan></text>
+  <rect x="25" y="72" width="790" height="335" rx="12" fill="#fafcfe" stroke="#ccd8e2"/>
+
+  <!-- Only the contents of the plot change. Without animation support the final figure is visible. -->
+  <g id="waiting" visibility="hidden">
+    <set attributeName="visibility" to="visible" begin="0s" dur="3s"/>
+    <g transform="translate(420,220)" fill="none" stroke-width="3.5">
+      <circle r="16" stroke="#dce7ef"/>
+      <path d="M 0,-16 A 16,16 0 0 1 16,0" stroke="#2552a6" stroke-linecap="round">
+        <animateTransform attributeName="transform" type="rotate" from="0" to="360" dur="0.85s" repeatCount="indefinite"/>
+      </path>
+    </g>
+    <text x="420" y="270" font-size="18" text-anchor="middle">正在画图…</text>
+  </g>
+
+  <g id="graph">
+    <set attributeName="visibility" to="hidden" begin="0s" dur="3s"/>
+    <text x="100" y="110" class="axis">速度 v (m/s)</text>
+    <text x="785" y="366" class="axis" text-anchor="end">t (s)</text>
+    <!-- The coordinates below are physical (t, v) pairs. v = 2 + 3t, 0 ≤ t ≤ 4. -->
+    <g transform="translate(100,360) scale(155,-16)">
+      <path d="M0 2H4 M0 5H4 M0 8H4 M0 11H4 M0 14H4 M1 0V14 M2 0V14 M3 0V14 M4 0V14"
+            stroke="#dce6ed" fill="none" vector-effect="non-scaling-stroke"/>
+      <rect x="0" y="0" width="4" height="2" fill="#b8eada"/>
+      <path d="M0 2H4V14Z" fill="#d4e5ff" fill-opacity=".88"/>
+      <path d="M0 2H4V14" stroke="#5980b6" stroke-dasharray="5 5" stroke-width="1.5"
+            fill="none" vector-effect="non-scaling-stroke"/>
+      <path d="M0 15V0H4.1" stroke="#647787" stroke-width="1.5" fill="none" vector-effect="non-scaling-stroke"/>
+      <path d="M0 2L4 14" stroke="#1e4a91" stroke-width="3.5" vector-effect="non-scaling-stroke"/>
+    </g>
+    <g class="tick" text-anchor="end">
+      <text x="84" y="333">2</text>
+      <text x="84" y="285">5</text>
+      <text x="84" y="237">8</text>
+      <text x="84" y="189">11</text>
+      <text x="84" y="141">14</text>
+    </g>
+    <g class="tick" text-anchor="middle">
+      <text x="100" y="385">0</text>
+      <text x="255" y="385">1</text>
+      <text x="410" y="385">2</text>
+      <text x="565" y="385">3</text>
+      <text x="720" y="385">4</text>
+    </g>
+    <circle cx="100" cy="328" r="5" fill="#1e4a91"/>
+    <circle cx="720" cy="136" r="5" fill="#1e4a91"/>
+    <text x="720" y="119" class="label blue" text-anchor="end">v(4) = 14 m/s</text>
+    <text x="522" y="278" class="label blue" text-anchor="middle">加速多走了 24 m</text>
+    <text x="410" y="350" class="label teal" text-anchor="middle">按初速度走了 8 m</text>
+  </g>
+  <g id="next">
+    <set attributeName="visibility" to="hidden" begin="0s" dur="1s"/>
+    <text x="30" y="452" font-size="19"><tspan font-weight="600">下一条</tspan>　速度曲线的斜率表示加速度，本例中为 (14 − 2) ÷ 4 = 3 m/s²。</text>
+  </g>
+</svg>
