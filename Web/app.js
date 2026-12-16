@@ -3,6 +3,9 @@ const $ = (id) => document.getElementById(id);
 const mac = (method, data = {}) =>
   window.webkit.messageHandlers.mac.postMessage({ method, ...data });
 const paths = {
+  lesson: "M2 5q5-2 10 1q5-3 10-1v14q-5-2-10 1q-5-3-10-1ZM12 6v14",
+  computer: "M3 17V5h18v12zM2 20h20M7 10v2m3-4v6m4-7v8m3-5v2",
+  reload: "M20 10a8 8 0 1 0-.5 6M20 4v6h-6",
   sidebar: "M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM9 4v16",
   folder: "M3 7V5q0-1 1-1h5l2 3h9q1 0 1 1v10q0 2-2 2H5q-2 0-2-2ZM3 9h18",
   folderPlus:
@@ -899,6 +902,7 @@ function refresh() {
     : mode
       ? working || "正在准备…"
       : doc.captions.length + " 句字幕" + (doc.textOnly ? " · 无音频" : "");
+  $("badge").title = doc.audioLabel ? "上课音源 · " + doc.audioLabel : "";
   $("slides").querySelector("span").textContent =
     doc.slides?.name || "添加课件";
   $("provider").querySelector("span").textContent =
@@ -908,8 +912,8 @@ function refresh() {
   $("import").disabled = !!mode;
   $("record").disabled = !!mode && doc.textOnly;
   $("record").replaceChildren(
-    icon(mode ? "stop" : "mic"),
-    mode ? (mode === "record" ? "停止录音" : "停止转写") : "开始录音",
+    icon(mode ? "stop" : "lesson"),
+    mode ? (mode === "record" ? "结束上课" : "停止转写") : "开始上课",
   );
   $("record").setAttribute("aria-label", $("record").textContent);
   $("record").classList.toggle("recording", !!mode);
@@ -971,7 +975,7 @@ function display(note) {
   doc.captions.forEach(newLine);
   if (!doc.captions.length && !mode)
     $("outline").append(
-      mk("div", "empty", doc.failure || "暂无字幕。可录音或导入课堂录音。"),
+      mk("div", "empty", doc.failure || "暂无字幕。可开始上课或导入课堂录音。"),
     );
   $("scroll").scrollTop = 0;
   $("lines").scrollTop = 0;
@@ -1300,11 +1304,31 @@ function fromMac(event, d) {
         mk("span", "time", Core.time(d.start)),
         mk("div", "words", partial),
       );
+      latest();
       latestCaption();
     }
   }
+  if (event === "signal" && mode === "record") {
+    const silent = d.value === "silent";
+    working =
+      (d.value === "sound" ? "上课中" : "等待播放") + " · " + doc.audioLabel;
+    $("badge").textContent = working;
+    $("listening").textContent = silent
+      ? "暂未检测到电脑声音，播放后自动继续"
+      : d.value === "sound"
+        ? "正在听课"
+        : "等待播放";
+    $("pending").classList.toggle("quiet", d.value !== "sound");
+    $("pending").title = silent
+      ? "请检查所选应用、播放器音量和 macOS 系统音频录制权限。"
+      : "";
+    // Finish the last spoken idea during a pause, without ending the class.
+    if (silent) seal(doc.blocks.at(-1));
+    latest();
+    return;
+  }
   if (event === "status") {
-    working = d.state;
+    working = d.state === "正在录音" ? "上课中 · " + doc.audioLabel : d.state;
     doc.duration = d.duration;
     refresh();
     if (d.state === "正在录音") started = Date.now();
@@ -1320,11 +1344,13 @@ function fromMac(event, d) {
     if (!d.playing) pause();
   }
   if (event === "done") {
+    if (Number.isFinite(d.duration)) doc.duration = d.duration;
     $("provisional")?.remove();
     mode = "";
     started = 0;
     working = "";
     partial = "";
+    setFollow(follow, captionFollow);
     const last = doc.blocks.at(-1);
     if (last) {
       bindEarly(doc.captions.at(-1), last, true);
@@ -1340,7 +1366,10 @@ function fromMac(event, d) {
         mk(
           "div",
           "empty",
-          d.error || "未识别到语音。请检查录音、麦克风和语言。",
+          d.error ||
+            (doc.audioSource && doc.audioSource !== "microphone"
+              ? "未识别到语音。请检查播放应用、网页音量和系统音频录制权限。"
+              : "未识别到语音。请检查录音、麦克风和语言。"),
         ),
       );
     refresh();
@@ -1354,7 +1383,7 @@ setInterval(() => {
 }, 500);
 async function readyToLeave() {
   if (mode) {
-    toast("请先停止当前录音或转写。");
+    toast("请先结束上课或停止转写。");
     return false;
   }
   if (
@@ -1371,17 +1400,24 @@ async function readyToLeave() {
   return true;
 }
 let upcomingSlides = null;
-async function startNew(type) {
+async function startNew(type, input = {}) {
   if (!(await readyToLeave())) return;
-  const result = await mac("new", { mode: type });
+  const result = await mac("new", { mode: type, ...input });
   if (!result) return;
+  if ($("dialog").open) close();
   const cues =
     result.subtitles !== undefined ? Core.subtitles(result.subtitles) : null;
+  $("listening").textContent = "正在讲";
+  $("pending").title = "";
+  $("pending").classList.remove("quiet");
   mode = type;
   working = "正在准备…";
   started = 0;
   display({
     id: result.id,
+    ...(type === "record"
+      ? { audioSource: input.source, audioLabel: input.label }
+      : {}),
     title:
       result.name || "课堂笔记 · " + new Date().toLocaleDateString("zh-CN"),
     date: Date.now(),
@@ -1409,26 +1445,137 @@ async function startNew(type) {
     await mac("start", {
       id: doc.id,
       mode,
+      ...input,
       language: doc.language === "zh-zh" ? "zh-CN" : "en-US",
     });
   } catch (e) {
-    mode = "";
-    refresh();
-    toast(e);
+    fromMac("done", { id: doc.id, error: e.message || String(e) });
   }
 }
-function begin(type) {
+function inputChoice(panel, options) {
+  const chooser = mk("div", "input-picker");
+  const modes = mk("div", "lesson-modes");
+  modes.setAttribute("role", "group");
+  modes.setAttribute("aria-label", "上课模式");
+  const computer = mk("div", "audio-scope");
+  const select = mk("select");
+  select.id = "lessonApp";
+  let preferred = options.scope === "all" ? "*" : options.bundle;
+  let missing = false;
+  function list(apps) {
+    const group = mk("optgroup");
+    group.label = "课程应用";
+    for (const a of apps) group.append(new Option(a.name, a.id));
+    select.replaceChildren(
+      new Option("选择正在播放课程的应用", ""),
+      new Option("整台 Mac", "*"),
+      group,
+    );
+    missing =
+      !!preferred && preferred !== "*" && !apps.some((a) => a.id === preferred);
+    select.value = missing
+      ? ""
+      : preferred || apps.find((a) => a.id === "com.google.Chrome")?.id || "";
+  }
+  list(options.apps);
+  const hint = mk("p", "hint");
+  hint.id = "lessonHint";
+  hint.setAttribute("role", "status");
+  select.setAttribute("aria-describedby", hint.id);
+  const label = mk("label", "field", "采集范围");
+  label.htmlFor = select.id;
+  const scope = mk("div", "field row");
+  const reload = action(
+    "",
+    async () => {
+      reload.disabled = true;
+      try {
+        const { apps } = await mac("lessonOptions");
+        if (!chooser.isConnected) return;
+        preferred = select.value || preferred;
+        list(apps);
+        $("dialogMsg")?.remove();
+        update();
+        select.focus();
+      } finally {
+        reload.disabled = false;
+      }
+    },
+    "icon-button",
+  );
+  reload.id = "refreshApps";
+  reload.title = "刷新应用列表";
+  reload.setAttribute("aria-label", reload.title);
+  reload.append(icon("reload"));
+  scope.append(select, reload);
+  computer.append(label, scope, hint);
+  let mic = options.source === "microphone";
+  const buttons = ["现场听课", "视频学习"].map((name, i) => {
+    const btn = action(
+      "",
+      () => {
+        mic = !i;
+        update();
+      },
+      "lesson-mode",
+    );
+    btn.id = i ? "computer" : "microphone";
+    const lines = mk("span");
+    lines.append(
+      mk("b", "", name),
+      mk("span", "hint", i ? "电脑声音" : "麦克风"),
+    );
+    btn.append(icon(i ? "computer" : "mic"), lines, icon("check"));
+    modes.append(btn);
+    return btn;
+  });
+  function update() {
+    buttons.forEach((btn, i) =>
+      btn.setAttribute("aria-pressed", String(i === Number(!mic))),
+    );
+    computer.hidden = mic;
+    hint.textContent =
+      select.value === "*"
+        ? "会收录其他应用和通知的声音。不使用麦克风。"
+        : select.value
+          ? "只录所选应用的声音，包括同一浏览器的其他标签页。不使用麦克风。"
+          : missing
+            ? "选定的应用未打开。请打开后刷新列表，或重新选择。"
+            : "请先打开课程应用，再刷新列表。";
+    $("confirmLesson").disabled = !mic && !select.value;
+  }
+  select.onchange = () => {
+    preferred = select.value;
+    missing = false;
+    $("dialogMsg")?.remove();
+    update();
+  };
+  chooser.append(modes, computer);
+  panel.prepend(chooser);
+  update();
+  return () =>
+    mic
+      ? { source: "microphone", label: "麦克风" }
+      : select.value === "*"
+        ? { source: "all", label: "整台 Mac" }
+        : {
+            source: "application",
+            bundle: select.value,
+            label: select.selectedOptions[0].text,
+          };
+}
+async function begin(type) {
   if (mode) {
     if (type === "record" && !doc.textOnly) {
-      working = "正在停止…";
+      working = mode === "record" ? "正在结束上课…" : "正在停止转写…";
       refresh();
       mac("stop");
     }
     return;
   }
-  const panel = dialog(
-    type === "record" ? "开始课堂录音" : "导入录音、视频或字幕",
-  );
+  const options = type === "record" ? await mac("lessonOptions") : null;
+  if (mode || $("dialog").open) return;
+  const panel = dialog(type === "record" ? "开始上课" : "导入录音、视频或字幕");
   panel.append(
     mk(
       "p",
@@ -1463,6 +1610,7 @@ function begin(type) {
         "支持音频、视频和 UTF-8 的 VTT / SRT 字幕文件。仅导入字幕时无法回听。",
       ),
     );
+  let getInput;
   const slide = action(
     upcomingSlides?.name || "附加 PDF 课件（可选）",
     async () => {
@@ -1486,15 +1634,26 @@ function begin(type) {
     mk("div", "grow"),
     action("取消", close),
     action(
-      type === "record" ? "开始录音" : "选择文件…",
-      () => {
-        close();
-        startNew(type);
+      type === "record" ? "开始上课" : "选择文件…",
+      async (event) => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        const input = getInput?.();
+        if (type === "import") close();
+        try {
+          await startNew(type, input);
+        } finally {
+          button.disabled = false;
+        }
       },
       "primary",
     ),
   );
   panel.append(bar);
+  if (options) {
+    bar.lastElementChild.id = "confirmLesson";
+    getInput = inputChoice(panel, options);
+  }
 }
 $("record").onclick = () => begin("record");
 $("import").onclick = () => begin("import");

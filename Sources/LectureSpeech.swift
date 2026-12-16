@@ -15,6 +15,17 @@ struct Caption: Codable {
   let final: Bool
 }
 
+// A quiet player stays connected. Only the label changes, never the audio source.
+struct ListeningState {
+  let start: TimeInterval
+  var lastSound: TimeInterval?
+
+  func status(at now: TimeInterval) -> String {
+    if let lastSound, now - lastSound < 6 { return "sound" }
+    return now - start >= 6 ? "silent" : "waiting"
+  }
+}
+
 // The audio tap only copies frames. Conversion and recording run off the render thread.
 final class AudioPipe {
   private let queue = DispatchQueue(label: "Notetaker.audio")
@@ -22,12 +33,17 @@ final class AudioPipe {
   private let append: (AVAudioPCMBuffer) -> Void
   let stream: AsyncStream<AnalyzerInput>
 
-  init(input: AVAudioFormat, format: AVAudioFormat, url: URL, failure: @escaping (Error) -> Void)
+  init(
+    input: AVAudioFormat, format: AVAudioFormat, url: URL, signal: (() -> Void)? = nil,
+    failure: @escaping (Error) -> Void
+  )
     throws
   {
     guard input.sampleRate > 0, input.channelCount > 0,
       let converter = AVAudioConverter(from: input, to: format)
-    else { throw Problem("未找到可用麦克风") }
+    else { throw Problem("当前音源的音频格式不可用") }
+    // Without downmix, AVAudioConverter maps only the left channel to mono.
+    converter.downmix = input.channelCount > format.channelCount
     let writer = try AVAudioFile(
       forWriting: url, settings: format.settings,
       commonFormat: format.commonFormat, interleaved: format.isInterleaved)
@@ -37,16 +53,20 @@ final class AudioPipe {
       writer.close()
       sink.finish()
     }
+    var lastSignal: TimeInterval = -.infinity
     append = { [queue] buffer in
-      guard let copy = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: buffer.frameLength) else {
-        return
-      }
+      guard buffer.frameLength > 0, buffer.format == input,
+        let copy = AVAudioPCMBuffer(pcmFormat: input, frameCapacity: buffer.frameLength)
+      else { return }
       copy.frameLength = buffer.frameLength
       let source = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
-      for (i, target) in UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
-        .enumerated()
-      {
-        memcpy(target.mData!, source[i].mData!, Int(source[i].mDataByteSize))
+      let dest = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+      guard source.count == dest.count else { return }
+      for (src, target) in zip(source, dest) {
+        guard let from = src.mData, let to = target.mData,
+          src.mDataByteSize >= target.mDataByteSize
+        else { return }
+        memcpy(to, from, Int(target.mDataByteSize))
       }
       queue.async {
         let capacity = ceil(Double(copy.frameLength) * format.sampleRate / input.sampleRate) + 64
@@ -73,10 +93,28 @@ final class AudioPipe {
             failure(error)
             return
           }
+          // Check the same downmixed frames that SpeechAnalyzer and replay receive.
+          if let signal, ProcessInfo.processInfo.systemUptime - lastSignal >= 0.5,
+            Self.audible(out)
+          {
+            lastSignal = ProcessInfo.processInfo.systemUptime
+            signal()
+          }
           sink.yield(AnalyzerInput(buffer: out))
         }
       }
     }
+  }
+
+  private static func audible(_ pcm: AVAudioPCMBuffer) -> Bool {
+    let n = Int(pcm.frameLength)
+    if let data = pcm.int16ChannelData {
+      return UnsafeBufferPointer(start: data[0], count: n).contains { $0 > 3 || $0 < -3 }
+    }
+    if let data = pcm.floatChannelData {
+      return UnsafeBufferPointer(start: data[0], count: n).contains { abs($0) > 0.0001 }
+    }
+    return false
   }
 
   func push(_ buffer: AVAudioPCMBuffer) { append(buffer) }
@@ -113,7 +151,23 @@ private final class Microphone {
 
 @MainActor
 final class LectureSpeech {
-  private let mic = Microphone()
+  private var mic: Microphone?
+  private var system: ComputerAudio?
+  private var monitor: Task<Void, Never>?
+  private var listening = ListeningState(start: 0)
+  private var recordingActivity: NSObjectProtocol?
+  private func stopInput() {
+    monitor?.cancel()
+    monitor = nil
+    system?.stop()
+    system = nil
+    mic?.stop()
+    mic = nil
+    if let recordingActivity {
+      ProcessInfo.processInfo.endActivity(recordingActivity)
+      self.recordingActivity = nil
+    }
+  }
   private var analyzer: SpeechAnalyzer?
   private var interrupted = false
   private var live = false
@@ -121,20 +175,21 @@ final class LectureSpeech {
   private var exporter: AVAssetExportSession?
   func stop() {
     interrupted = true
-    mic.stop()
+    stopInput()
     exporter?.cancelExport()
     if !live, let analyzer { Task { await analyzer.cancelAndFinishNow() } }
   }
 
   func run(
-    language: String, source: URL?, folder: URL,
-    onState: @escaping (String, Double) -> Void, onText: @escaping (Caption) -> Void
+    language: String, source: URL?, folder: URL, lesson: LessonInput = .microphone,
+    onState: @escaping (String, Double) -> Void, onSignal: @escaping (String) -> Void = { _ in },
+    onText: @escaping (Caption) -> Void
   ) async throws {
     guard SpeechTranscriber.isAvailable,
       let locale = await SpeechTranscriber.supportedLocale(
         equivalentTo: Locale(identifier: language))
     else { throw Problem("当前 Mac 未提供所选语言的本机语音识别。") }
-    if source == nil {
+    if source == nil && !lesson.computer {
       guard await AVCaptureDevice.requestAccess(for: .audio) else {
         throw Problem("请在系统设置的「隐私与安全性 → 麦克风」允许 Notetaker 录音。")
       }
@@ -180,16 +235,47 @@ final class LectureSpeech {
       try await engine.prepareToAnalyze(in: format)
       if interrupted { return }
       live = true
-      input = try mic.start(format: format, url: folder.appendingPathComponent("audio.caf")) {
+      let failure: (Error) -> Void = {
         [weak self] error in
         Task { @MainActor in
           self?.error = error
           self?.stop()
         }
       }
+      let url = folder.appendingPathComponent("audio.caf")
+      if lesson.computer {
+        let audio = ComputerAudio()
+        system = audio
+        onState("正在连接电脑声音…", 0)
+        input = try audio.start(
+          lesson, format: format, url: url,
+          signal: { [weak self] in
+            Task { @MainActor in self?.listening.lastSound = ProcessInfo.processInfo.systemUptime }
+          }, failure: failure)
+        listening = ListeningState(start: ProcessInfo.processInfo.systemUptime)
+        monitor = Task { [weak self] in
+          var previous = ""
+          while !Task.isCancelled {
+            guard let self else { return }
+            let status = self.listening.status(at: ProcessInfo.processInfo.systemUptime)
+            if previous != status {
+              onSignal(status)
+              previous = status
+            }
+            try? await Task.sleep(nanoseconds: 500_000_000)
+          }
+        }
+      } else {
+        let audio = Microphone()
+        mic = audio
+        input = try audio.start(format: format, url: url, failure: failure)
+      }
+      // Keep recording when a student leaves the player in the foreground or the display turns off.
+      recordingActivity = ProcessInfo.processInfo.beginActivity(
+        options: .userInitiated, reason: "正在上课并保存课堂音频")
       onState("正在录音", 0)
     }
-    defer { mic.stop() }
+    defer { stopInput() }
     let reader = Task {
       var last = Date.distantPast
       for try await result in recognizer.results {

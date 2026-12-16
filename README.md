@@ -9,7 +9,7 @@
   <img src="docs/notebook.png" alt="示例课堂的大纲、公式、旁注和字幕">
 </picture>
 
-[浅色外观](docs/notebook.png) · [深色外观](docs/notebook-dark.png) · [选文和格式栏](docs/format.png) · [概念卡](docs/deck.png) · [示意图](docs/diagrams.png)
+[浅色外观](docs/notebook.png) · [深色外观](docs/notebook-dark.png) · [上课音源](docs/lesson.png) · [选文和格式栏](docs/format.png) · [概念卡](docs/deck.png) · [示意图](docs/diagrams.png)
 
 ## 安装
 
@@ -18,7 +18,32 @@
 1. 在 Releases 下载 DMG，将 Notetaker 拖入 Applications。也可解压 ZIP，把应用移入应用程序文件夹。
 2. 当前版本使用本地 ad hoc 签名，未经过 Apple 公证。下载版可能被 Gatekeeper 拦截。核对来源和校验值后，参阅 [Apple 关于打开应用的说明](https://support.apple.com/102445)。不需要全局关闭安全功能。
 3. 在设置中选好授课语言和模型，点「测试已保存的连接」。没有云端账号也可以用「仅本机转写」。
-4. 开始录音或导入音频、视频。允许录音后才会访问麦克风。也可以直接导入带时间戳的 UTF-8 VTT/SRT 字幕，纯字幕笔记没有音频回放。
+4. 点「开始上课」，选择音源，再点一次「开始上课」确认。已有文件可用「导入录音」打开音频、视频或带时间戳的 UTF-8 VTT/SRT 字幕。只导入字幕的笔记没有音频回放。
+
+## 选择上课音源
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/lesson-dark.png">
+  <img src="docs/lesson.png" alt="开始上课弹窗，已选择视频学习和 Google Chrome">
+</picture>
+
+| 场景 | 选择 | 会听到什么 |
+| --- | --- | --- |
+| 在教室听讲 | 现场听课 · 麦克风 | Mac 当前输入设备收到的声音。首次使用需允许访问麦克风。 |
+| 浏览器或播放器里看课 | 视频学习 · 电脑声音 → 课程应用 | 只收所选应用，包括该浏览器里其他正在发声的标签页。 |
+| 课程来自多个应用 | 视频学习 · 电脑声音 → 整台 Mac | 还会收到其他应用和通知的声音，排除 Notetaker 自身的回放。 |
+
+**看网课时**，先打开播放课程的应用。选「视频学习」，确认采集范围和授课语言，然后点「开始上课」。第一次按 macOS 提示允许录制系统音频。看到「等待播放」时播放课程。视频模式只采集音频，不录屏，也不会切到麦克风。
+
+可以照常使用扬声器或耳机。Notetaker 不调整系统音量和静音状态。请保持网页播放器和标签页本身有音频输出。播放器自身静音、受保护的内容或使用独立音频进程的应用可能没有可采集的信号。
+
+暂停视频或做题时，应用保持监听。连续约 6 秒没有信号会提示「暂未检测到电脑声音，播放后自动继续」。恢复播放后继续写入同一份笔记。录音和字幕都按上课经过的时间计时，暂停、倒带或倍速播放后，时间会与网页进度条不同。
+
+上课期间应用会请求 Mac 暂缓空闲睡眠，屏幕仍可自动熄灭。合上屏幕或手动让 Mac 睡眠可能中断录制。点「结束上课」会停止采集并解除这项请求。
+
+下次打开弹窗会记住上次成功开始的模式和应用。上次的应用未打开时，打开它并点采集范围旁的刷新按钮，或手动改选。取消弹窗不会开始录音或新建笔记。
+
+如果视频有声音而应用一直显示等待，请核对所选应用、播放器音量，以及「系统设置 → 隐私与安全性 → 屏幕与系统音频录制」中的 Notetaker 权限。更换版本后，macOS 可能要求重新授权。
 
 ## 听课和写笔记
 
@@ -58,7 +83,7 @@
 
 也可选择 [OpenAI API](https://developers.openai.com/api/docs/quickstart)、[DeepSeek](https://api-docs.deepseek.com/)、[Gemini](https://ai.google.dev/gemini-api/docs/openai)、[OpenRouter](https://openrouter.ai/docs/quickstart) 或自定义 OpenAI 兼容服务。API 使用独立密钥。自定义地址填写基础路径，如 http://127.0.0.1:1234/v1，应用会追加 /chat/completions。模型名可修改。远程服务要求 HTTPS。
 
-课堂数据保存在本机用户目录下的 Library/Application Support/Notetaker/Lectures。导入音频会保存副本，视频仅需保留音轨。移除笔记会将相应文件夹移入废纸篓，原始导入文件不受影响。API 密钥按服务和地址分开存入 macOS 钥匙串，切换服务不会复制密钥。
+课堂数据保存在 `~/Library/Application Support/Notetaker/Lectures`。实时上课的音频随笔记保存在本机。导入音频会保存副本，视频仅需保留音轨。移除笔记会将相应文件夹移入废纸篓，原始导入文件不受影响。API 密钥按服务和地址分开存入 macOS 钥匙串，切换服务不会复制密钥。
 
 在获得许可后再录制或处理课程内容。语音由 Mac 转写。启用 AI 后，相关转写、课件文字、主动提交的提问及对话上下文会交给所选模型。自行确认服务商的保留规则和费用。「仅本机转写」保留字幕、原话分段、回听和手动旁注，暂不生成 AI 大纲。
 
@@ -72,4 +97,4 @@ Scripts/build.sh
 open dist/Notetaker.app
 ~~~
 
-运行 Scripts/test.sh 可检查字幕解析、旁注定位、绘图数据、兼容 API、本机语音识别与回放时间戳。Scripts/test.sh window 还会打开测试窗口，使用合成语音和独立笔记库检查外观切换、选文与格式、概念卡、示意图、缩放、文件夹和重开后的保存结果。设置 NOTE_SUB=1 后运行窗口测试会用当前 Codex 登录向模型提交合成示例。Scripts/release.sh 生成 DMG、ZIP 和 SHA-256 校验文件。
+运行 `Scripts/test.sh` 可检查音源范围、声道混合、暂停恢复、字幕解析、绘图数据、兼容 API、本机语音识别与回放时间戳。`Scripts/test.sh window` 还会在独立笔记库中检查上课弹窗、外观、编辑与旁注、概念卡、示意图、缩放、文件夹和模拟长课的保存与重开。测试使用合成语音，不开启麦克风或系统音频采集。设置 `NOTE_SUB=1` 后运行窗口测试会用当前 Codex 登录向模型提交合成示例。`Scripts/release.sh` 生成 DMG、ZIP 和 SHA-256 校验文件。

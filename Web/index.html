@@ -54,7 +54,9 @@
       >
         <i data-i="upload"></i><span>导入录音</span>
       </button>
-      <button id="record" class="primary"><i data-i="mic"></i>开始录音</button>
+      <button id="record" class="primary">
+        <i data-i="lesson"></i>开始上课
+      </button>
       <span class="divider"></span>
       <button
         id="appearance"
@@ -142,7 +144,9 @@
           <div id="outline"></div>
           <div class="grid" id="pending" hidden>
             <div>
-              <span class="pulse"></span>正在讲<span id="partial"></span>
+              <span class="pulse"></span
+              ><span id="listening" role="status">正在讲</span>
+              <span id="partial"></span>
             </div>
             <div>
               <button id="early" class="add">

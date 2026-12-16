@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import UniformTypeIdentifiers
 import WebKit
@@ -184,7 +185,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     if closing { return .terminateLater }
     if speech != nil {
       let alert = NSAlert()
-      alert.messageText = "停止当前录音或转写并退出？"
+      alert.messageText = "结束上课或停止转写并退出？"
       alert.informativeText = "已完成的内容会保存在这台 Mac 上。"
       alert.addButton(withTitle: "继续使用")
       alert.addButton(withTitle: "停止并退出")
@@ -208,6 +209,12 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     let index = Bundle.main.resourceURL!.appendingPathComponent("Web/index.html")
     decisionHandler(
       action.request.url?.standardizedFileURL == index.standardizedFileURL ? .allow : .cancel)
+  }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    // Recording must not outlive the interface that shows and stops it.
+    speech?.stop()
+    playback.stop()
+    if !closing { webView.reload() }
   }
   func emit(_ event: String, _ data: Any) {
     web.callAsyncJavaScript(
@@ -277,7 +284,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     case "save":
       if let document = params["document"] as? Object { try library.save(id, document: document) }
     case "delete":
-      guard capturing != id else { throw Problem("请先停止录音。") }
+      guard capturing != id else { throw Problem("请先结束上课或停止转写。") }
       let alert = NSAlert()
       alert.messageText = "把这份笔记和本机录音移到废纸篓？"
       alert.addButton(withTitle: "取消")
@@ -297,7 +304,11 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
       if panel.runModal() == .OK, let url = panel.url {
         try str("text").write(to: url, atomically: true, encoding: .utf8)
       }
+    case "lessonOptions": return LessonInput.options()
     case "new":
+      if str("mode") == "record" {
+        _ = try LessonInput.resolve(source: str("source"), bundle: str("bundle"))
+      }
       guard speech == nil else { throw Problem("另一份笔记正在录音或转写。") }
       selectedSource = nil
       if str("mode") == "import" {
@@ -328,6 +339,15 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
       guard speech == nil else { throw Problem("正在转写") }
       let folder = try library.folder(id)
       let service = LectureSpeech()
+      let lesson: LessonInput
+      if str("mode") == "record" {
+        lesson = try LessonInput.resolve(source: str("source"), bundle: str("bundle"))
+        selectedSource = nil
+      } else if str("mode") == "import" {
+        lesson = .microphone
+      } else {
+        throw Problem("请选择上课模式。")
+      }
       let source = selectedSource
       if str("mode") == "import" && source == nil { throw Problem("请重新选择录音") }
       selectedSource = nil
@@ -337,9 +357,13 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         var message = ""
         do {
           try await service.run(
-            language: str("language"), source: source, folder: folder,
+            language: str("language"), source: source, folder: folder, lesson: lesson,
             onState: { state, duration in
+              if state == "正在录音" { lesson.remember() }
               self.emit("status", ["id": id, "state": state, "duration": duration] as Object)
+            },
+            onSignal: { status in
+              self.emit("signal", ["id": id, "value": status])
             },
             onText: { c in
               self.emit(
@@ -350,7 +374,13 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         } catch { message = error.localizedDescription }
         speech = nil
         capturing = nil
-        emit("done", ["id": id, "error": message])
+        var result: Object = ["id": id, "error": message]
+        if source == nil,
+          let audio = try? AVAudioFile(forReading: folder.appendingPathComponent("audio.caf"))
+        {
+          result["duration"] = Double(audio.length) / audio.processingFormat.sampleRate
+        }
+        emit("done", result)
       }
     case "stop": speech?.stop()
     case "play":

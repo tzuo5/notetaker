@@ -11,8 +11,10 @@ extension App {
     }
     let checkWorkspace = ProcessInfo.processInfo.environment["NOTE_DESK"] == "1"
     let checkThemes = ProcessInfo.processInfo.environment["NOTE_THEME_TEST"] == "1"
+    let checkLong = ProcessInfo.processInfo.environment["NOTE_LONG"] == "1"
     guard let directory = ProcessInfo.processInfo.environment["NOTE_TEST"],
-      checkThemes || checkWorkspace || ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
+      checkThemes || checkWorkspace || checkLong
+        || ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
     else { exit(2) }
     let target = URL(fileURLWithPath: directory)
     if ProcessInfo.processInfo.environment["NOTE_LIGHT"] == "1" {
@@ -35,13 +37,27 @@ extension App {
       }
       do {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        if ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" || checkThemes || checkWorkspace {
+        if !checkLong
+          && (ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" || checkThemes
+            || checkWorkspace)
+        {
           try Account().store(key: "", remove: false)
         } else {
           try Account(provider: "local", model: "local").store(key: "", remove: false)
         }
         await wait(1600)
         print(try await js("document.title"))
+        if checkLong {
+          let test = try String(contentsOfFile: "Tests/long-lesson.js", encoding: .utf8)
+          let result = try await web.callAsyncJavaScript(
+            "return await (" + test + ")(lessonID)", arguments: ["lessonID": try library.make()],
+            in: nil, contentWorld: .page)
+          guard let times = result as? String, times.hasPrefix("LONG LESSON OK") else {
+            throw Problem("Failed to validate the long lesson")
+          }
+          print(times)
+          exit(0)
+        }
         if checkWorkspace {
           guard let window = web.window else { throw Problem("Missing window") }
           window.setContentSize(NSSize(width: 1180, height: 800))
@@ -248,6 +264,74 @@ extension App {
           guard let window = web.window else { throw Problem("Missing window") }
           window.setContentSize(NSSize(width: 1180, height: 800))
           _ = try await js("display(sample());'ok'")
+          // Exercise the actual native chooser without ever requesting audio permission.
+          let defaults = UserDefaults.standard
+          let keys = ["lessonSource", "lessonBundle", "lessonScope"]
+          let previous = keys.map { defaults.string(forKey: $0) }
+          for key in keys { defaults.removeObject(forKey: key) }
+          func picker(_ script: String) async throws {
+            let result = try await web.callAsyncJavaScript(
+              script, arguments: [:], in: nil, contentWorld: .page)
+            guard result as? Bool == true else { throw Problem("Lesson picker: " + script) }
+          }
+          try await picker(
+            """
+            await begin('record');
+            return $('record').textContent==='开始上课' && $('dialog').open &&
+              $('microphone').getAttribute('aria-pressed')==='true' &&
+              document.querySelector('.audio-scope').hidden &&
+              !$('confirmLesson').disabled && !mode;
+            """)
+          try await picker(
+            """
+            $('computer').click();
+            $('lessonApp').value='*';$('lessonApp').onchange();
+            const ok = $('lessonHint').textContent.includes('通知') && !$('confirmLesson').disabled;
+            $('closeDialog').click(); return ok && !mode;
+            """)
+          guard defaults.string(forKey: "lessonSource") == nil, speech == nil,
+            library.list().isEmpty
+          else { throw Problem("Cancel changed the lesson preference or started capture") }
+          LessonInput.application(bundle: "notetaker.missing.player", name: "Absent").remember()
+          try await picker(
+            """
+            await begin('record');
+            await $('refreshApps').onclick();
+            const ok = $('computer').getAttribute('aria-pressed')==='true' &&
+              $('confirmLesson').disabled && !$('lessonApp').value &&
+              $('lessonHint').textContent.includes('重新选择');
+            $('microphone').click();
+            const mic = !$('confirmLesson').disabled;
+            $('computer').click();
+            const disabled = $('confirmLesson').disabled;
+            close();return ok && mic && disabled;
+            """)
+          // A player can disappear after the dialog has already queried running applications.
+          try await picker(
+            """
+            await begin('record');
+            const list=$('lessonApp');
+            list.add(new Option('Unavailable','notetaker.missing.player'));
+            list.value='notetaker.missing.player';list.onchange();
+            const button=$('confirmLesson');
+            let rejected=false;
+            try { await button.onclick({currentTarget:button}); }
+            catch { rejected=true; }
+            const ok = rejected && $('dialog').open && !mode;
+            close();return ok;
+            """)
+          guard speech == nil, library.list().isEmpty else {
+            throw Problem("A vanished player started a new lesson")
+          }
+          LessonInput.all.remember()
+          try await picker(
+            """
+            await begin('record');
+            const ok = $('lessonApp').value==='*' && !$('confirmLesson').disabled;
+            close();return ok;
+            """)
+          // Only the synthetic label is visible in the screenshot, even on another build machine.
+          LessonInput.application(bundle: "com.google.Chrome", name: "Google Chrome").remember()
           for name in ["light", "dark"] {
             _ = try await js(
               "$('appearance').click(); document.querySelector('#themeMenu [data-choice=\(name)]').click();'ok'"
@@ -262,6 +346,24 @@ extension App {
               throw Problem("Wrong notebook color")
             }
             try await shot("notebook-" + name)
+            try await picker(
+              """
+              await begin('record');
+              const sel=$('lessonApp');
+              if (!Array.from(sel.options).some(o=>o.value==='com.google.Chrome')) {
+                sel.add(new Option('Google Chrome','com.google.Chrome'));
+                sel.value='com.google.Chrome';sel.onchange();
+              }
+              $('closeDialog').blur();
+              return sel.value==='com.google.Chrome' && !$('confirmLesson').disabled &&
+                $('lessonHint').textContent.includes('其他标签页') &&
+                $('computer').getAttribute('aria-pressed')==='true' &&
+                $('dialog').scrollWidth <= $('dialog').clientWidth;
+              """)
+            try await shot("lesson-" + name)
+            _ = try await js("$('microphone').click();'ok'")
+            try await shot("mic-" + name)
+            _ = try await js("close();'ok'")
             _ = try await js("$('appearance').click();'ok'")
             try await shot("menu-" + name)
             _ = try await js(
@@ -297,6 +399,31 @@ extension App {
           try await shot("custom")
           _ = try await js("close();display(sample());'ok'")
           try await shot("compact")
+          try await picker(
+            """
+            await begin('record');
+            return $('dialog').scrollWidth <= $('dialog').clientWidth;
+            """)
+          try await shot("lesson-compact")
+          try await picker(
+            """
+            close();mode='record';doc.audioLabel='Google Chrome';
+            fromMac('status',{id:doc.id,state:'正在录音',duration:0});
+            fromMac('signal',{id:doc.id,value:'silent'});
+            return $('record').textContent==='结束上课' &&
+              $('listening').textContent.includes('暂未检测到电脑声音') &&
+              $('badge').textContent.includes('等待播放') && $('pending').classList.contains('quiet');
+            """)
+          try await picker(
+            """
+            fromMac('signal',{id:doc.id,value:'sound'});
+            const ok=$('listening').textContent==='正在听课' && $('badge').textContent.includes('Google Chrome')
+              && !$('pending').classList.contains('quiet');
+            fromMac('done',{id:doc.id,error:'',duration:390});
+            return ok && !mode && $('pending').hidden && doc.duration===390;
+            """)
+          for (key, value) in zip(keys, previous) { defaults.set(value, forKey: key) }
+          print("LESSON PICKER, CANCEL, RESUME AND MISSING APP OK")
           _ = try await js(
             """
               const longFormula = 'a_1+'.repeat(42)+'a_{43}';
@@ -311,7 +438,7 @@ extension App {
             ) == "1"
           else { throw Problem("Long math needs its own scroll area") }
           _ = try await js(
-            "mode='record'; working='正在录音'; partial='Simulating a recording';doc.blocks[2].graph='test';paint(doc.blocks[2]); refresh();latest();$('early').click();'ok'"
+            "mode='record'; working='上课中 · Google Chrome'; partial='Simulating a recording';doc.blocks[2].graph='test';paint(doc.blocks[2]); refresh();latest();$('early').click();'ok'"
           )
           try await shot("compact-editor")
           guard
