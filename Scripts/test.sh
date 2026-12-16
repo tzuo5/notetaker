@@ -19,6 +19,7 @@ swiftc Sources/LectureSpeech.swift Tests/StreamCheck.swift -o "$work/stream"
 "$work/stream" "$work/lecture.aiff"
 if [[ "$*" == *window* ]]; then
   Scripts/build.sh test
+  NOTE_THEME_TEST=1 NOTE_TEST="$work/themes" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   export NOTE_TEST="$work/notes" NOTE_AUDIO="$work/lecture.aiff"
   .build/NotetakerTest.app/Contents/MacOS/Notetaker
 fi

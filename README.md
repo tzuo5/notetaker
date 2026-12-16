@@ -4,19 +4,25 @@
 
 [下载 macOS 版](https://github.com/tzuo5/notetaker/releases/latest) · [交互设计](DESIGN.md) · [绘图演示](docs/velocity.svg)
 
-![示例课堂的大纲、公式、旁注和字幕](docs/notebook.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/notebook-dark.png">
+  <img src="docs/notebook.png" alt="示例课堂的大纲、公式、旁注和字幕">
+</picture>
+
+查看同一页笔记的[浅色外观](docs/notebook.png)和[深色外观](docs/notebook-dark.png)。
 
 ## 安装
 
 需要 **Apple Silicon 和 macOS 26 或更新版本**。语音识别使用系统的 SpeechAnalyzer，部分语言第一次使用时需要联网安装系统语音资源。
 
 1. 在 Releases 下载 DMG，将 Notetaker 拖入 Applications。也可解压 ZIP，把应用移入应用程序文件夹。
-2. 首版使用本地 ad hoc 签名，未经过 Apple 公证。下载版可能被 Gatekeeper 拦截。核对来源和校验值后，参阅 [Apple 关于打开应用的说明](https://support.apple.com/102445)。不需要全局关闭安全功能。
+2. 当前版本使用本地 ad hoc 签名，未经过 Apple 公证。下载版可能被 Gatekeeper 拦截。核对来源和校验值后，参阅 [Apple 关于打开应用的说明](https://support.apple.com/102445)。不需要全局关闭安全功能。
 3. 在设置中选好授课语言和模型，点「测试已保存的连接」。没有云端账号也可以用「仅本机转写」。
 4. 开始录音或导入音频、视频。允许录音后才会访问麦克风。也可以直接导入带时间戳的 UTF-8 VTT/SRT 字幕，纯字幕笔记没有音频回放。
 
 ## 使用
 
+- 外观默认跟随 macOS。点窗口右上角的外观图标，或在「设置 → 外观」选择浅色、深色或跟随系统。选择会立即保存在这台 Mac 上，切换时可继续录音和写旁注。
 - 「中 → 中」「英 → 英」「英 → 中」可在设置切换。课前可以附加有文本层的 PDF，扫描件暂不支持 OCR。
 - 上课时先显示原话，按小段异步补充标题、要点和公式。数值图用受限的坐标数据绘制，不执行模型提供的代码。大纲和配图分别排队，图还没画好时可以继续记。
 - 点下划线词看定义。点右侧空白写旁注。没有对应要点时，点「正在讲」旁边的入口即可。点「问 AI」才发送自己的问题。每条旁注可独立追问。
@@ -45,4 +51,4 @@ Scripts/build.sh
 open dist/Notetaker.app
 ~~~
 
-运行 Scripts/test.sh 可检查字幕解析、旁注定位、绘图数据、兼容 API、本机语音识别与回放时间戳。Scripts/test.sh window 还会打开测试窗口，使用合成语音和独立笔记库检查用户操作。设置 NOTE_SUB=1 后运行窗口测试会用当前 Codex 登录向模型提交合成示例。Scripts/release.sh 生成 DMG、ZIP 和 SHA-256 校验文件。
+运行 Scripts/test.sh 可检查字幕解析、旁注定位、绘图数据、兼容 API、本机语音识别与回放时间戳。Scripts/test.sh window 还会打开测试窗口，使用合成语音和独立笔记库检查外观切换、窄窗口下的公式、旁注编辑和保存。设置 NOTE_SUB=1 后运行窗口测试会用当前 Codex 登录向模型提交合成示例。Scripts/release.sh 生成 DMG、ZIP 和 SHA-256 校验文件。

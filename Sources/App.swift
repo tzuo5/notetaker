@@ -2,18 +2,60 @@ import AppKit
 import UniformTypeIdentifiers
 import WebKit
 
+private enum Appearance: String {
+  case system, light, dark
+
+  var override: NSAppearance? {
+    switch self {
+    case .system: return nil
+    case .light: return NSAppearance(named: .aqua)
+    case .dark: return NSAppearance(named: .darkAqua)
+    }
+  }
+}
+
+// WebKit lays out the toolbar. Start drags synchronously in AppKit so
+// buttons and selectable lecture text retain the usual WebKit behavior.
+final class NotebookView: WKWebView {
+  var dragAreas: [NSRect] = []
+
+  override func mouseDown(with event: NSEvent) {
+    var point = convert(event.locationInWindow, from: nil)
+    if !isFlipped { point.y = bounds.height - point.y }
+    guard dragAreas.contains(where: { $0.contains(point) }) else {
+      super.mouseDown(with: event)
+      return
+    }
+    if event.clickCount == 2 {
+      window?.performZoom(nil)
+    } else {
+      window?.performDrag(with: event)
+    }
+  }
+}
+
 @main
 @MainActor
 final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply,
   WKNavigationDelegate, NSWindowDelegate
 {
   private var window: NSWindow!
-  var web: WKWebView!
+  var web: NotebookView!
   let library = Library()
   let playback = Playback()
   var speech: LectureSpeech?
   var capturing: String?
   private var closing = false
+  private var appearance =
+    Appearance(rawValue: UserDefaults.standard.string(forKey: "appearance") ?? "") ?? .system
+
+  // Keep the title bar and the web view's backing layer in the same palette, even during launch.
+  private let paper = NSColor(name: nil) { environment in
+    if environment.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua {
+      return NSColor(srgbRed: 38 / 255, green: 38 / 255, blue: 36 / 255, alpha: 1)
+    }
+    return NSColor(srgbRed: 250 / 255, green: 249 / 255, blue: 245 / 255, alpha: 1)
+  }
 
   static func main() {
     signal(SIGPIPE, SIG_IGN)
@@ -24,17 +66,26 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     withExtendedLifetime(delegate) { app.run() }
   }
   func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.appearance = appearance.override
     setupMenu()
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "mac")
-    web = WKWebView(frame: .zero, configuration: config)
+    web = NotebookView(frame: .zero, configuration: config)
+    web.underPageBackgroundColor = paper
     web.navigationDelegate = self
     window = NSWindow(
       contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false
     )
     window.title = "Notetaker"
+    window.titleVisibility = .hidden
+    window.toolbarStyle = .unified
+    window.toolbar = NSToolbar(identifier: "Notebook")
+    window.titlebarAppearsTransparent = true
+    window.titlebarSeparatorStyle = .none
+    window.backgroundColor = paper
     window.minSize = NSSize(width: 870, height: 610)
     window.isReleasedWhenClosed = false
     window.contentView = web
@@ -147,9 +198,21 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     case "boot":
       return [
         "library": library.list(),
+        "appearance": appearance.rawValue,
         "account": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Account.current)),
         "codex": CodexText.executable != nil,
       ] as Object
+    case "appearance":
+      guard let selected = Appearance(rawValue: str("value")) else { throw Problem("未知外观") }
+      appearance = selected
+      UserDefaults.standard.set(appearance.rawValue, forKey: "appearance")
+      NSApp.appearance = appearance.override
+      return appearance.rawValue
+    case "dragAreas":
+      web.dragAreas = (params["areas"] as? [[Double]] ?? []).compactMap { rect in
+        guard rect.count == 4 else { return nil }
+        return NSRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3])
+      }
     case "settings":
       let account = try JSONDecoder().decode(
         Account.self, from: JSONSerialization.data(withJSONObject: params["account"] ?? [:]))

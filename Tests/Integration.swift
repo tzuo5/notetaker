@@ -4,8 +4,9 @@ import WebKit
 
 extension App {
   func runIntegration() {
+    let checkThemes = ProcessInfo.processInfo.environment["NOTE_THEME_TEST"] == "1"
     guard let directory = ProcessInfo.processInfo.environment["NOTE_TEST"],
-      ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
+      checkThemes || ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
     else { exit(2) }
     let target = URL(fileURLWithPath: directory)
     if ProcessInfo.processInfo.environment["NOTE_LIGHT"] == "1" {
@@ -28,13 +29,104 @@ extension App {
       }
       do {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
-        if ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" {
+        if ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" || checkThemes {
           try Account().store(key: "", remove: false)
         } else {
           try Account(provider: "local", model: "local").store(key: "", remove: false)
         }
         await wait(1600)
         print(try await js("document.title"))
+        if checkThemes {
+          guard let window = web.window else { throw Problem("Missing window") }
+          window.setContentSize(NSSize(width: 1180, height: 800))
+          _ = try await js("display(sample());'ok'")
+          for name in ["light", "dark"] {
+            _ = try await js(
+              "$('appearance').click(); document.querySelector('#themeMenu [data-choice=\(name)]').click();'ok'"
+            )
+            await wait(220)
+            guard try await js("document.documentElement.dataset.theme") == name,
+              UserDefaults.standard.string(forKey: "appearance") == name,
+              NSApp.appearance?.name == (name == "light" ? .aqua : .darkAqua)
+            else { throw Problem("Native appearance mismatch") }
+            let color = try await js("getComputedStyle(document.documentElement).backgroundColor")
+            guard color == (name == "light" ? "rgb(250, 249, 245)" : "rgb(38, 38, 36)") else {
+              throw Problem("Wrong notebook color")
+            }
+            try await shot("notebook-" + name)
+            _ = try await js("$('appearance').click();'ok'")
+            try await shot("menu-" + name)
+            _ = try await js(
+              "$('themeMenu').hidePopover(); document.querySelector('.term').click();'ok'")
+            try await shot("sticker-" + name)
+            _ = try await js(
+              "$('sticker').hidden=true; jump(doc.blocks[1],2);document.querySelector('.note').click();'ok'"
+            )
+            try await shot("chart-" + name)
+            _ = try await js(
+              "endEdit();$('fold').click();$('scroll').scrollTop=$('row-b').offsetTop; 'ok'")
+            try await shot("plot-" + name)
+            _ = try await js("$('fold').click();$('settings').click();'ok'")
+            try await shot("settings-" + name)
+            _ = try await js("close(); display(sample());'ok'")
+          }
+          _ = try await js(
+            "edit(doc.blocks[0]);$('draft').value='keep';$('draft').oninput();$('settings').click();$('model').value='unsaved';document.querySelector('#panel [data-choice=light]').click();'ok'"
+          )
+          await wait(300)
+          guard
+            try await js(
+              "editor.draft==='keep' && $('model').value==='unsaved' && account.model!=='unsaved' && document.documentElement.dataset.theme==='light'"
+            ) == "1"
+          else { throw Problem("Appearance change interrupted editing") }
+          web.reload()
+          await wait(1000)
+          guard try await js("document.documentElement.dataset.theme==='light' && !!doc") == "1"
+          else { throw Problem("Appearance was lost on reload") }
+          window.setContentSize(NSSize(width: 870, height: 610))
+          _ = try await js(
+            "$('settings').click(); $('service').value='custom'; $('service').onchange();'ok'")
+          try await shot("custom")
+          _ = try await js("close();display(sample());'ok'")
+          try await shot("compact")
+          _ = try await js(
+            """
+              const longFormula = 'a_1+'.repeat(42)+'a_{43}';
+              doc.blocks[0].points.push('Term $'+longFormula+'$');
+              doc.blocks[0].formula = longFormula;
+              paint(doc.blocks[0]); 'ok'
+            """)
+          try await shot("equations")
+          guard
+            try await js(
+              "['.math','.inline-math'].every(s=>Array.from(document.querySelectorAll(s)).some(el=>el.scrollWidth>el.clientWidth))"
+            ) == "1"
+          else { throw Problem("Long math needs its own scroll area") }
+          _ = try await js(
+            "mode='record'; working='正在录音'; partial='Simulating a recording';doc.blocks[2].graph='test';paint(doc.blocks[2]); refresh();latest();$('early').click();'ok'"
+          )
+          try await shot("compact-editor")
+          guard
+            try await js(
+              "['scroll','lines'].every(id=>$(id).scrollWidth<=$(id).clientWidth) && document.body.scrollWidth<=innerWidth"
+            ) == "1"
+          else { throw Problem("Horizontal overflow") }
+          _ = try await js(
+            "$('appearance').click();document.querySelector('#themeMenu [data-choice=system]').click();'ok'"
+          )
+          await wait(200)
+          guard NSApp.appearance == nil,
+            try await js("document.documentElement.dataset.theme") == "system"
+          else { throw Problem("System appearance was not restored") }
+          guard
+            try await js("editor && mode==='record' && !$('editor').hidden && !$('pending').hidden")
+              == "1"
+          else {
+            throw Problem("Theme change interrupted live notes")
+          }
+          print("THEMES OK")
+          exit(0)
+        }
         if ProcessInfo.processInfo.environment["NOTE_RESUME"] == "1" {
           _ = try await js("$('retry').click();'resumed'")
           if ProcessInfo.processInfo.environment["NOTE_RETRY_PLOTS"] == "1" {

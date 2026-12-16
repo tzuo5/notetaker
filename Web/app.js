@@ -7,7 +7,16 @@ const paths = {
   upload: "M12 15V3M7 8l5-5 5 5M4 14v6h16v-6",
   download: "M12 3v12M7 10l5 5 5-5M4 16v4h16v-4",
   settings:
-    "M4 6h5m4 0h7M4 17h9m4 0h3M9 3v6m7 5v6M13 3v6m0 0H9m0-6h4M13 14v6h4v-6z",
+    "M3 7h3m6 0h9M3 17h9m6 0h3M6 7a3 3 0 106 0 3 3 0 10-6 0M12 17a3 3 0 106 0 3 3 0 10-6 0",
+  system: "M4 4h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM12 18v3m-4 0h8",
+  light:
+    "M7 12a5 5 0 1010 0 5 5 0 10-10 0M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M19 5l-1.4 1.4M6.4 17.6 5 19",
+  dark: "M20.7 14.4A9 9 0 019.6 3.3a9 9 0 1011.1 11.1Z",
+  calendar:
+    "M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM3 10h18M8 3v4m8-4v4",
+  language: "M2 5h12M8 2v3m4 0Q10 14 3 17M5 9q2 4 6 6m1 6 5-12 5 12m-8-4h6",
+  right: "M10 6l6 6-6 6",
+  check: "M4 12l5 5L20 6",
   mic: "M9 6a3 3 0 016 0v6a3 3 0 01-6 0zM5 11v1a7 7 0 0014 0v-1M12 19v3M9 22h6",
   attach: "M9 12l6-6a2 2 0 013 3l-8 8a4 4 0 01-6-6l8-8a6 6 0 019 9L11 22",
   list: "M4 5h2M10 5h10M4 12h2M10 12h10M4 19h2M10 19h10",
@@ -28,7 +37,7 @@ const mk = (tag, cls = "", text = "") => {
 function icon(name) {
   const i = mk("i");
   i.innerHTML =
-    '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="' +
+    '<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"><path vector-effect="non-scaling-stroke" d="' +
     paths[name] +
     '"/></svg>';
   return i;
@@ -36,11 +45,52 @@ function icon(name) {
 document
   .querySelectorAll("i[data-i]")
   .forEach((e) => e.replaceWith(icon(e.dataset.i)));
+const dragAreas = document.querySelectorAll("header > .mark, header > .grow");
+const watchToolbar = new ResizeObserver(() => {
+  const areas = Array.from(dragAreas, (el) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return [x, y, width, height];
+  });
+  mac("dragAreas", { areas });
+});
+dragAreas.forEach((el) => watchToolbar.observe(el));
 const action = (title, fn, cls = "") => {
   const el = mk("button", cls, title);
   el.onclick = fn;
   return el;
 };
+const themes = { system: "跟随系统", light: "浅色", dark: "深色" };
+function renderTheme(value) {
+  document.documentElement.dataset.theme = value;
+  $("appearance").replaceChildren(icon(value));
+  $("appearance").title = "外观 · " + themes[value];
+  for (const option of document.querySelectorAll("[data-choice]")) {
+    option.setAttribute(
+      "aria-pressed",
+      String(option.dataset.choice === value),
+    );
+  }
+}
+function themeChoices() {
+  const group = mk("div", "theme-choices");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", "外观");
+  for (const [value, name] of Object.entries(themes)) {
+    const option = action(name, async () => {
+      $("themeMenu").hidePopover();
+      renderTheme(await mac("appearance", { value }));
+    });
+    option.dataset.choice = value;
+    option.setAttribute(
+      "aria-pressed",
+      String(document.documentElement.dataset.theme === value),
+    );
+    option.prepend(icon(value));
+    option.append(icon("check"));
+    group.append(option);
+  }
+  return group;
+}
 const uid = () => crypto.randomUUID();
 let doc,
   account,
@@ -227,7 +277,7 @@ function dialog(name) {
 const close = () => $("dialog").close();
 $("closeDialog").onclick = close;
 function math(text, display = false) {
-  const el = mk(display ? "div" : "span", display ? "math" : "");
+  const el = mk(display ? "div" : "span", display ? "math" : "inline-math");
   try {
     katex.render(text, el, {
       displayMode: display,
@@ -391,7 +441,7 @@ function chart(p) {
       .join("");
     add("path", {
       d: other,
-      stroke: "#d88930",
+      stroke: "var(--compare)",
       "stroke-width": 2.4,
       "stroke-dasharray": "6 4",
       fill: "none",
@@ -620,8 +670,7 @@ function jump(b, index) {
   if (!b) return;
   selection = doc.captions[index];
   setFollow(false, false);
-  $("lines").hidden = false;
-  $("fold").replaceChildren(icon("down"));
+  showCaptions(true);
   document.querySelector(".block.active")?.classList.remove("active");
   const row = $("row-" + b.id);
   row.classList.add("active");
@@ -678,22 +727,21 @@ for (const id of ["lines", "scroll"]) {
   });
 }
 $("scroll").onscroll = () => ($("sticker").hidden = true);
-$("fold").onclick = () => {
-  const el = $("lines");
-  el.hidden = !el.hidden;
-  $("fold").replaceChildren(icon(el.hidden ? "up" : "down"));
-  if (!el.hidden) latestCaption();
-};
+function showCaptions(open) {
+  $("lines").hidden = !open;
+  $("fold").setAttribute("aria-expanded", String(open));
+  $("fold").replaceChildren(icon(open ? "down" : "up"));
+  if (open) latestCaption();
+}
+$("fold").onclick = () => showCaptions($("lines").hidden);
 function refresh() {
   $("title").value = doc.title;
-  $("stamp").textContent =
-    new Date(doc.date).toLocaleDateString("zh-CN", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    }) +
-    "　/　" +
-    languages[doc.language];
+  $("stamp").textContent = new Date(doc.date).toLocaleDateString("zh-CN", {
+    year: "numeric",
+    month: "long",
+    day: "numeric",
+  });
+  $("language").textContent = languages[doc.language];
   $("badge").textContent = isDemo()
     ? "示例笔记"
     : mode
@@ -701,7 +749,7 @@ function refresh() {
       : doc.captions.length + " 句字幕" + (doc.textOnly ? " · 无音频" : "");
   $("slides").querySelector("span").textContent =
     doc.slides?.name || "添加课件";
-  $("provider").textContent =
+  $("provider").querySelector("span").textContent =
     account.provider === "sub"
       ? "OpenAI 订阅 · " + account.model.replace("gpt-", "")
       : providers[account.provider][0];
@@ -846,7 +894,11 @@ $("draft").onkeydown = (e) => {
 $("closeEdit").onclick = $("keep").onclick = endEdit;
 $("early").onclick = () => edit();
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("dialog").open) {
+  if (
+    e.key === "Escape" &&
+    !$("dialog").open &&
+    !$("themeMenu").matches(":popover-open")
+  ) {
     if (!$("sticker").hidden) $("sticker").hidden = true;
     else endEdit();
   }
@@ -1292,6 +1344,9 @@ function settings() {
   const panel = dialog("设置");
   panel.innerHTML =
     '<label class="field">授课语言 → 笔记语言<select id="lang"></select></label><label class="field">AI 服务<select id="service"></select></label><label class="field">模型<input id="model" autocomplete="off"></label><label class="field">Base URL<input id="endpoint" autocomplete="off" spellcheck="false"></label><label class="field">API Key<input type="password" id="key" placeholder="留空沿用当前地址的钥匙串密钥" autocomplete="off"></label><label id="removeRow"><input type="checkbox" id="remove"> 移除此地址保存的密钥</label><p id="explain" class="hint"></p><div class="row"><button id="test" class="outline">测试已保存的连接</button><div class="grow"></div><button id="apply" class="primary">保存设置</button></div>';
+  const appearance = mk("div", "appearance-field", "外观");
+  appearance.append(themeChoices());
+  panel.prepend(appearance);
   for (const [value, label] of Object.entries(languages))
     $("lang").add(new Option(label, value));
   for (const [value, [label]] of Object.entries(providers))
@@ -1491,6 +1546,8 @@ $("export").onclick = () => {
 };
 async function init() {
   const info = await mac("boot");
+  renderTheme(info.appearance);
+  $("themeMenu").append(mk("div", "hint", "外观"), themeChoices());
   account = info.account;
   canSub = info.codex;
   let last = info.library[0];

@@ -23,24 +23,26 @@ for size in [16, 32, 128, 256, 512] {
     shape.fill()
     NSGraphicsContext.restoreGraphicsState()
     NSGradient(
-      starting: NSColor(srgbRed: 0.12, green: 0.55, blue: 0.45, alpha: 1),
-      ending: NSColor(srgbRed: 0.04, green: 0.26, blue: 0.25, alpha: 1))!.draw(
-        in: shape, angle: -70)
-    let letter = NSBezierPath()
-    letter.lineWidth = 84
-    letter.lineCapStyle = .round
-    letter.lineJoinStyle = .round
-    letter.move(to: .init(x: 300, y: 307))
-    letter.line(to: .init(x: 300, y: 712))
-    letter.line(to: .init(x: 610, y: 307))
-    letter.line(to: .init(x: 610, y: 712))
-    NSColor.white.setStroke()
-    letter.stroke()
-    NSColor(srgbRed: 0.72, green: 0.96, blue: 0.73, alpha: 1).setFill()
-    NSBezierPath(
-      roundedRect: .init(x: 710, y: 336, width: 60, height: 264), xRadius: 30, yRadius: 30
-    ).fill()
-    NSBezierPath(ovalIn: .init(x: 700, y: 662, width: 80, height: 80)).fill()
+      starting: NSColor(srgbRed: 0.91, green: 0.55, blue: 0.42, alpha: 1),
+      ending: NSColor(srgbRed: 0.74, green: 0.32, blue: 0.19, alpha: 1))!.draw(
+        in: shape, angle: -80)
+    // Match the folded pages in the toolbar mark, in a 32-point square.
+    let pages = NSBezierPath()
+    for outline: [(CGFloat, CGFloat)] in [
+      [(2, 8.5), (13, 13), (13, 27), (2, 22.4)],
+      [(30, 8.5), (19, 13), (19, 27), (30, 22.4)],
+      [(15, 11), (8, 4.8), (8, 9.4), (15, 12.5)],
+      [(17, 11), (24, 4.8), (24, 9.4), (17, 12.5)],
+      [(14.6, 13), (17.4, 13), (17.4, 28), (14.6, 28)],
+    ] {
+      for (index, vertex) in outline.enumerated() {
+        let point = NSPoint(x: 512 + (vertex.0 - 16) * 19, y: 512 - (vertex.1 - 16.4) * 19)
+        if index == 0 { pages.move(to: point) } else { pages.line(to: point) }
+      }
+      pages.close()
+    }
+    NSColor(srgbRed: 1, green: 0.98, blue: 0.93, alpha: 1).setFill()
+    pages.fill()
     NSGraphicsContext.current = nil
     try rep.representation(using: .png, properties: [:])!.write(
       to: target.appendingPathComponent("icon_\(size)x\(size)\(scale==1 ? "" : "@2x").png"))

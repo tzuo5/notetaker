@@ -3,6 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'"
@@ -17,36 +18,48 @@
   <body>
     <header>
       <div class="mark">
-        <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true">
-          <rect width="32" height="32" rx="9" fill="#226455" />
+        <svg viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+          <path d="M2 8.5 13 13v14L2 22.4Zm28 0L19 13v14l11-4.6Z" />
           <path
-            d="M8 23V9l12 14V9M25 12v9"
-            fill="none"
-            stroke="white"
-            stroke-width="2.6"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+            d="M15 11 8 4.8v4.6l7 3.1Zm2 0 7-6.2v4.6l-7 3.1ZM14.6 13h2.8v15h-2.8Z"
           />
-          <circle cx="25" cy="8" r="1.6" fill="#b9edba" /></svg
-        >Notetaker
+        </svg>
+        Notetaker
       </div>
-      <button id="library" class="subtle" title="笔记库　⌘L">
+      <span class="divider"></span>
+      <button id="library" title="笔记库　⌘L">
         <i data-i="books"></i>笔记库
       </button>
       <div class="grow"></div>
-      <button id="provider" class="subtle muted"></button>
-      <button id="import" class="outline" title="导入音频或视频　⌘O">
+      <button id="provider" title="模型设置">
+        <span></span><i data-i="down"></i>
+      </button>
+      <button id="import" class="outline" title="导入音频、视频或字幕　⌘O">
         <i data-i="upload"></i>导入录音
       </button>
       <button id="record" class="primary"><i data-i="mic"></i>开始录音</button>
-      <button id="settings" title="设置　⌘," aria-label="设置">
+      <span class="divider"></span>
+      <button
+        id="appearance"
+        class="icon-button"
+        popovertarget="themeMenu"
+        aria-label="外观"
+        title="外观"
+      >
+        <i data-i="system"></i>
+      </button>
+      <div id="themeMenu" popover="auto"></div>
+      <button
+        id="settings"
+        class="icon-button"
+        title="设置　⌘,"
+        aria-label="设置"
+      >
         <i data-i="settings"></i>
       </button>
     </header>
+
     <section class="heading">
-      <div class="meta">
-        <span id="stamp"></span><span id="badge"></span><span id="saved"></span>
-      </div>
       <div class="titlebar">
         <input
           id="title"
@@ -61,17 +74,24 @@
           <i data-i="download"></i>导出
         </button>
       </div>
+      <div class="meta">
+        <span><i data-i="calendar"></i><span id="stamp"></span></span>
+        <span><i data-i="language"></i><span id="language"></span></span>
+        <span id="badge"></span>
+        <span id="saved"></span>
+      </div>
     </section>
     <div class="columnheads grid">
       <div>
-        <i data-i="list"></i>课堂大纲 <span id="progress"></span
-        ><button id="suspend" class="small" hidden>暂停整理</button
-        ><button id="retry" class="small" hidden>继续整理</button
-        ><button class="small" id="follow" hidden>↓ 回到最新</button>
+        <i data-i="list"></i>课堂大纲<span id="progress"></span>
+        <button id="suspend" class="small" hidden>暂停整理</button>
+        <button id="retry" class="small" hidden>继续整理</button>
+        <button class="small" id="follow" hidden>↓ 回到最新</button>
       </div>
       <div>
-        <i data-i="pen"></i>我的旁注<button id="allnotes" class="small">
-          查看全部
+        <i data-i="pen"></i>我的旁注
+        <button id="allnotes" class="small">
+          查看全部<i data-i="right"></i>
         </button>
       </div>
     </div>
@@ -90,9 +110,15 @@
       <div class="strip">
         <i data-i="sound"></i>课堂字幕<span class="mono" id="duration"></span>
         <div class="grow"></div>
-        <button id="pause" class="small" hidden>停止回放</button
-        ><button id="return" class="small" hidden>↓ 回到实时</button>
-        <button id="fold" aria-label="收起或展开字幕">
+        <button id="pause" class="small" hidden>停止回放</button>
+        <button id="return" class="small" hidden>↓ 回到实时</button>
+        <button
+          id="fold"
+          class="icon-button"
+          aria-label="收起或展开字幕"
+          aria-expanded="true"
+          aria-controls="lines"
+        >
           <i data-i="down"></i>
         </button>
       </div>
@@ -100,31 +126,38 @@
     </section>
     <aside id="editor" hidden>
       <div class="row">
+        <i data-i="pen"></i>
         <b id="editorTitle">我的想法</b>
         <div class="grow"></div>
-        <button id="closeEdit" aria-label="收起"><i data-i="x"></i></button>
+        <button id="closeEdit" class="icon-button" aria-label="收起">
+          <i data-i="x"></i>
+        </button>
       </div>
       <blockquote id="quote"></blockquote>
       <div id="thread"></div>
-      <textarea
-        id="draft"
-        rows="3"
-        placeholder="写下想法或问题…"
-        aria-label="旁注内容"
-      ></textarea>
-      <div class="row">
-        <span class="hint" id="draftHint">只记录，不会自动提问</span>
-        <div class="grow"></div>
-        <button id="keep">存好</button
-        ><button id="ask" class="primary">问 AI</button>
+      <div class="composer">
+        <textarea
+          id="draft"
+          rows="3"
+          placeholder="写下想法或问题…"
+          aria-label="旁注内容"
+        ></textarea>
+        <div class="row">
+          <span class="hint" id="draftHint">只记录，不会自动提问</span>
+          <div class="grow"></div>
+          <button id="keep">存好</button>
+          <button id="ask" class="primary">问 AI</button>
+        </div>
       </div>
     </aside>
     <div id="sticker" hidden></div>
-    <dialog id="dialog">
+    <dialog id="dialog" aria-labelledby="dialogTitle">
       <div class="row">
         <h2 id="dialogTitle"></h2>
         <div class="grow"></div>
-        <button id="closeDialog" aria-label="关闭"><i data-i="x"></i></button>
+        <button id="closeDialog" class="icon-button" aria-label="关闭">
+          <i data-i="x"></i>
+        </button>
       </div>
       <section id="panel"></section>
     </dialog>
