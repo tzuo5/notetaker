@@ -3,12 +3,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p .build
 for file in Web/*.js; do node --check "$file"; done
-node --test Tests/core.test.js
+node --test Tests/*.test.js
 work=$(mktemp -d "$PWD/.build/tests.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 audio=(Sources/ComputerAudio.swift Sources/LectureSpeech.swift)
 swiftc "${audio[@]}" Tests/AudioCheck.swift -o "$work/audio-check"
 "$work/audio-check"
+swiftc "${audio[@]}" Sources/Continuation.swift Tests/ContinuationCheck.swift -o "$work/resume"
+"$work/resume"
 swiftc "${audio[@]}" Sources/Provider.swift Sources/CodexText.swift Tests/Custom.swift -o "$work/custom"
 python3 Tests/mock.py "$work/port" &
 server=$!
@@ -25,6 +27,7 @@ if [[ "$*" == *window* ]]; then
   NOTE_THEME_TEST=1 NOTE_TEST="$work/themes" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   NOTE_DESK=1 NOTE_TEST="$work/desk" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   NOTE_LONG=1 NOTE_TEST="$work/long" .build/NotetakerTest.app/Contents/MacOS/Notetaker
+  NOTE_DOCUMENT=1 NOTE_TEST="$work/document" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   export NOTE_TEST="$work/notes" NOTE_AUDIO="$work/lecture.aiff"
   .build/NotetakerTest.app/Contents/MacOS/Notetaker
 fi

@@ -78,6 +78,11 @@ private func address(_ selector: AudioObjectPropertySelector) -> AudioObjectProp
 
 // Process taps consume rendered audio. They never configure the microphone or the output device.
 final class ComputerAudio {
+  struct ConnectionTimedOut: LocalizedError {
+    var errorDescription: String? {
+      "连接电脑声音超时。请确认系统音频录制授权，检查输出设备后重试。"
+    }
+  }
   private var tap: AudioObjectID = 0
   private var device: AudioObjectID = 0
   private var io: AudioDeviceIOProcID?
@@ -88,6 +93,7 @@ final class ComputerAudio {
   private func check(_ status: OSStatus) throws {
     switch status {
     case noErr: return
+    case MACH_RCV_TIMED_OUT: throw ConnectionTimedOut()
     case kAudioDevicePermissionsError:
       throw Problem("请在系统设置 → 隐私与安全性 → 屏幕与系统音频录制中允许 Notetaker 录制系统音频，然后重试。")
     case kAudioHardwareBadDeviceError, kAudioHardwareNotReadyError,
@@ -197,11 +203,29 @@ final class ComputerAudio {
           audio.push(pcm)
         })
       guard let io else { throw Problem("未能连接电脑音频。") }
+      try Task.checkCancellation()
       try check(AudioDeviceStart(device, io))
+      try Task.checkCancellation()
       return audio.stream
     } catch {
       stop()
       throw error
+    }
+  }
+
+  // The system consent panel can outlive the HAL request. In that case its
+  // teardown may block until the student responds. Only retry an empty take
+  // after that teardown has completed, never a denial or a cancelled lesson.
+  static func connect<T>(url: URL, operation: () throws -> T) throws -> T {
+    try Task.checkCancellation()
+    do { return try operation() } catch is ConnectionTimedOut {
+      try Task.checkCancellation()
+      if FileManager.default.fileExists(atPath: url.path) {
+        guard let file = try? AVAudioFile(forReading: url), file.length == 0 else {
+          throw ConnectionTimedOut()
+        }
+      }
+      return try operation()
     }
   }
 

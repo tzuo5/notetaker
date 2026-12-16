@@ -1,5 +1,16 @@
 // The editor stores a schema-checked document and a plain projection for export and AI.
-import { Schema } from "prosemirror-model";
+import {
+  blockNodes,
+  inlineCode,
+  fromLines,
+  serialize,
+  repairIds,
+  reanchor,
+  shortcut,
+  blockKeys,
+  pasteMarkdown,
+} from "./markdown.js";
+import { Schema, DOMSerializer } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView, Decoration, DecorationSet } from "prosemirror-view";
 import { keymap } from "prosemirror-keymap";
@@ -28,17 +39,7 @@ const colored = (kind) => ({
 let mathRenderer;
 const schema = new Schema({
   nodes: {
-    doc: { content: "heading paragraph+" },
-    heading: {
-      content: "inline*",
-      parseDOM: [{ tag: "h3" }],
-      toDOM: () => ["h3", 0],
-    },
-    paragraph: {
-      content: "inline*",
-      parseDOM: [{ tag: "p" }],
-      toDOM: () => ["p", { class: "point" }, 0],
-    },
+    ...blockNodes,
     text: { group: "inline" },
     math: {
       inline: true,
@@ -61,6 +62,7 @@ const schema = new Schema({
     },
   },
   marks: {
+    code: inlineCode,
     bold: simple("strong"),
     italic: simple("em"),
     underline: simple("u"),
@@ -78,6 +80,7 @@ function parseLine(name, source) {
   return schema.nodes[name].create(null, parts);
 }
 function initial(block, transcript) {
+  if (block.lines) return fromLines(schema, block);
   if (block.content) {
     try {
       const parsed = schema.nodeFromJSON(block.content);
@@ -90,15 +93,53 @@ function initial(block, transcript) {
     ...(block.points || [transcript]).map((p) => parseLine("paragraph", p)),
   ]);
 }
-function termDecorations(doc, terms, notes) {
+function termDecorations(doc, terms, notes, block, options) {
   const decorations = [];
+  const seen = new Set();
   const order = terms
     .map((t, i) => [t, i])
     .filter(([t]) => t.word)
     .sort(([a], [b]) => b.word.length - a.word.length);
   doc.forEach((p, start) => {
+    if (block.lines) {
+      if (p.type.name === "heading") seen.clear();
+      const l = block.lines.find((l) => l.id === p.attrs.line);
+      if (l?.suggestion && p.content.size) {
+        decorations.push(
+          Decoration.inline(start + 1, start + 1 + p.content.size, {
+            class: "needs-review",
+            "data-review": l.id,
+            title: "对照老师的原话，确认是否替换",
+          }),
+        );
+      }
+      if (p.type.name === "heading" && start > 0) {
+        decorations.push(
+          Decoration.widget(
+            start + 1,
+            () => {
+              const btn = document.createElement("button");
+              btn.className = "fold-inline";
+              btn.contentEditable = "false";
+              btn.type = "button";
+              btn.textContent = "⌄";
+              btn.title = "折叠或展开标题";
+              btn.setAttribute("aria-label", btn.title);
+              btn.onmousedown = (e) => e.preventDefault();
+              btn.onclick = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                options.fold?.(p.attrs.line);
+              };
+              return btn;
+            },
+            { side: -1, key: "fold-" + p.attrs.line },
+          ),
+        );
+      }
+    }
     const line = p.textBetween(0, p.content.size, "", "\uFFFC");
-    for (let i = 0; i < line.length && order.length; ) {
+    for (let i = 0; i < line.length && order.length;) {
       let match = null,
         at = line.length;
       for (const pair of order) {
@@ -113,11 +154,13 @@ function termDecorations(doc, terms, notes) {
       i = at + t.word.length;
       decorations.push(
         Decoration.inline(start + 1 + at, start + 1 + i, {
-          class: "term" + (t.pinned ? " pinned" : ""),
+          class:
+            "term" + (t.pinned ? " pinned" : seen.has(id) ? " repeated" : ""),
           "data-term": String(id),
           title: "查看概念卡 · " + t.word,
         }),
       );
+      if (block.lines) seen.add(id);
     }
   });
   for (const n of notes) {
@@ -144,11 +187,16 @@ function project(block, doc) {
 }
 export function mount(host, block, options) {
   mathRenderer = options.math;
-  const signature = () => JSON.stringify([block.title, block.points]);
+  const signature = () =>
+    block.lines
+      ? JSON.stringify(block.lines.map((l) => [l.id, l.md, l.suggestion?.md]))
+      : JSON.stringify([block.title, block.points]);
+  const initialDoc = initial(block, options.transcript);
+  if (block.lines) reanchor(initialDoc, options.notes());
   let rendered = signature();
   const { bold, italic, underline } = schema.marks;
   const state = EditorState.create({
-    doc: initial(block, options.transcript),
+    doc: initialDoc,
     plugins: [
       history(),
       keymap({
@@ -163,6 +211,7 @@ export function mount(host, block, options) {
           return true;
         },
       }),
+      ...(block.lines ? [keymap(blockKeys(schema))] : []),
       keymap(baseKeymap),
     ],
   });
@@ -181,7 +230,14 @@ export function mount(host, block, options) {
       spellcheck: "false",
     },
     decorations: (s) =>
-      termDecorations(s.doc, block.terms || [], options.notes()),
+      termDecorations(
+        s.doc,
+        block.terms || [],
+        options.notes(),
+        block,
+        options,
+      ),
+    handlePaste: (v, e) => !!block.lines && pasteMarkdown(schema, v, e),
     handleDOMEvents: {
       mousedown(view, event) {
         press = null;
@@ -266,7 +322,13 @@ export function mount(host, block, options) {
       return true;
     },
     handleTextInput: (view, from, to, text) => {
-      if (text !== "$" || view.composing) return false;
+      if (block.lines && shortcut(view, from, to, text, schema)) return true;
+      if (
+        text !== "$" ||
+        view.composing ||
+        view.state.doc.resolve(from).parent.type.spec.code
+      )
+        return false;
       const $from = view.state.doc.resolve(from);
       const prior = $from.parent.textBetween(0, $from.parentOffset, "", " ");
       const match = prior.match(/\$([^$\n]{1,800})$/);
@@ -281,6 +343,7 @@ export function mount(host, block, options) {
       return true;
     },
     dispatchTransaction(tr) {
+      if (block.lines && tr.docChanged) repairIds(tr);
       const next = view.state.apply(tr);
       if (tr.docChanged) {
         for (const n of options.notes()) {
@@ -289,9 +352,24 @@ export function mount(host, block, options) {
             to = tr.mapping.map(n.anchor.to, -1);
           // The saved quotation remains readable even after the source was removed.
           n.anchor = from < to ? { from, to } : null;
+          if (block.lines && n.anchor) {
+            const line = next.doc.resolve(from).parent.attrs.line;
+            if (line) n.line = line;
+          }
         }
         const prior = rendered;
-        project(block, next.doc);
+        if (block.lines) {
+          const rows = [],
+            previous = new Map(),
+            changed = new Set();
+          view.state.doc.forEach((n) => previous.set(n.attrs.line, n));
+          next.doc.forEach((n) => {
+            const id = n.attrs.line;
+            if (!previous.get(id)?.eq(n)) changed.add(id);
+            rows.push({ id, md: serialize(n), node: n.toJSON() });
+          });
+          options.project(rows, changed);
+        } else project(block, next.doc);
         rendered = signature();
         options.change(prior !== rendered);
       }
@@ -303,6 +381,34 @@ export function mount(host, block, options) {
   const api = {
     view,
     block,
+    // Apply a model patch without replacing the editor or moving focus. Keep
+    // the selection relative to the same paragraph if preceding text moves.
+    reconcile() {
+      if (!block.lines || view.isDestroyed) return false;
+      const state = view.state,
+        fresh = fromLines(schema, block);
+      const oldDoc = state.doc;
+      const position = (p) => {
+        const wanted = p.parent.attrs.line;
+        let value;
+        fresh.forEach((node, pos) => {
+          if (node.attrs.line === wanted)
+            value = pos + 1 + Math.min(p.parentOffset, node.content.size);
+        });
+        return fresh.resolve(value ?? Math.min(fresh.content.size, p.pos));
+      };
+      const tr = state.tr.replaceWith(0, oldDoc.content.size, fresh.content);
+      const a = position(state.selection.$anchor),
+        h = position(state.selection.$head);
+      tr.setSelection(
+        TextSelection.between(tr.doc.resolve(a.pos), tr.doc.resolve(h.pos)),
+      );
+      tr.setMeta("addToHistory", false);
+      reanchor(fresh, options.notes());
+      rendered = signature();
+      view.updateState(state.apply(tr));
+      return true;
+    },
     isCurrent: () => rendered === signature(),
     refresh() {
       if (!view.isDestroyed) view.updateState(view.state);
@@ -317,7 +423,10 @@ export function mount(host, block, options) {
       } = view.state;
       if (from === to) return null;
       const quote = doc.textBetween(from, to, "\n");
-      return quote.trim() ? { quote, anchor: { from, to } } : null;
+      const line = doc.resolve(from).parent.attrs.line;
+      return quote.trim()
+        ? { quote, anchor: { from, to }, ...(line ? { line } : {}) }
+        : null;
     },
     active(name) {
       const {
@@ -344,7 +453,17 @@ export function mount(host, block, options) {
   };
   return api;
 }
+export function preview(md, renderMath) {
+  mathRenderer = renderMath;
+  const node = fromLines(schema, { lines: [{ id: "", md }] }).firstChild;
+  return DOMSerializer.fromSchema(schema).serializeFragment(node.content);
+}
 export function markdown(block) {
+  if (block.lines) {
+    const rows = [];
+    fromLines(schema, block).forEach((n) => rows.push(serialize(n, true)));
+    return rows;
+  }
   if (!block.content)
     return [block.title || "课堂原话", ...(block.points || [])];
   const lines = [];

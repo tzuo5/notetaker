@@ -69,6 +69,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
   let playback = Playback()
   var speech: LectureSpeech?
   var capturing: String?
+  private var continuation: ContinuationRecording?
   private var closing = false
   private var zoom = UserDefaults.standard.object(forKey: "zoomPercent") as? Int ?? 100
   private var appearance =
@@ -147,6 +148,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     menu(
       "文件",
       [
+        ("开始或结束上课", "toggleLesson:", "R"), ("接着上课…", "resumeLesson:", "L"),
         ("导入课堂录音…", "openAudio:", "o"), ("笔记库", "history:", "l"),
         ("导出 Markdown…", "exportNote:", "e"), ("关闭窗口", "performClose:", "w"),
       ])
@@ -163,6 +165,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     NSApp.mainMenu = top
   }
   @objc func preferences(_ sender: Any?) { emit("action", "settings") }
+  @objc func toggleLesson(_ sender: Any?) { emit("action", "record") }
+  @objc func resumeLesson(_ sender: Any?) { emit("action", "continueLesson") }
   @objc func openAudio(_ sender: Any?) { emit("action", "import") }
   @objc func history(_ sender: Any?) { emit("action", "library") }
   @objc func increaseZoom(_ sender: Any?) { adjustZoom(1) }
@@ -280,7 +284,22 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
       }
       return try await Inference.run(str("kind"), payload: str("payload"), account: account)
     case "list": return library.list()
-    case "load": return try library.read(id)
+    case "load":
+      var item = try library.read(id)
+      if item["book"] != nil, item["audioSource"] != nil, id != capturing {
+        let root = try library.folder(id)
+        do { try ContinuationRecording.finish(root: root) } catch {
+          item["failure"] = error.localizedDescription
+        }
+        if let file = try? AVAudioFile(forReading: root.appendingPathComponent("audio.caf")) {
+          item["duration"] = Double(file.length) / file.processingFormat.sampleRate
+        }
+      }
+      // Foundation can intern empty collections. Returning the nested object
+      // graph directly makes unrelated arrays aliases inside WebKit, e.g.
+      // adding a term to one topic also changes every other empty deck.
+      // JSON decoding on the receiving side restores separate value trees.
+      return String(decoding: try JSONSerialization.data(withJSONObject: item), as: UTF8.self)
     case "save":
       if let document = params["document"] as? Object { try library.save(id, document: document) }
     case "delete":
@@ -350,6 +369,15 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
       }
       let source = selectedSource
       if str("mode") == "import" && source == nil { throw Problem("请重新选择录音") }
+      let resume = str("mode") == "record" && params["resume"] as? Bool == true
+      let continued = try resume ? ContinuationRecording(root: folder) : nil
+      if !resume && source == nil
+        && FileManager.default.fileExists(atPath: folder.appendingPathComponent("audio.caf").path)
+      {
+        throw Problem("原笔记已有录音，请点「接着上课」。")
+      }
+      continuation = continued
+      let offset = continued?.offset ?? 0
       selectedSource = nil
       speech = service
       capturing = id
@@ -357,10 +385,12 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         var message = ""
         do {
           try await service.run(
-            language: str("language"), source: source, folder: folder, lesson: lesson,
+            language: str("language"), source: source, folder: continued?.folder ?? folder,
+            lesson: lesson,
             onState: { state, duration in
               if state == "正在录音" { lesson.remember() }
-              self.emit("status", ["id": id, "state": state, "duration": duration] as Object)
+              self.emit(
+                "status", ["id": id, "state": state, "duration": duration + offset] as Object)
             },
             onSignal: { status in
               self.emit("signal", ["id": id, "value": status])
@@ -368,10 +398,21 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
             onText: { c in
               self.emit(
                 "caption",
-                ["id": id, "start": c.start, "end": c.end, "text": c.text, "final": c.final]
+                [
+                  "id": id, "start": c.start + offset, "end": c.end + offset, "text": c.text,
+                  "final": c.final,
+                ]
                   as Object)
             })
         } catch { message = error.localizedDescription }
+        if continued != nil {
+          do {
+            try await Task.detached(priority: .userInitiated) {
+              try ContinuationRecording.finish(root: folder)
+            }.value
+          } catch { message = error.localizedDescription }
+          continuation = nil
+        }
         speech = nil
         capturing = nil
         var result: Object = ["id": id, "error": message]
@@ -384,9 +425,14 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
       }
     case "stop": speech?.stop()
     case "play":
-      try playback.play(url: library.audio(id), from: params["time"] as? Double ?? 0) {
+      let at = params["time"] as? Double ?? 0
+      let part = capturing == id ? continuation : nil
+      let usePart = at >= (part?.offset ?? .infinity)
+      let offset = usePart ? part!.offset : 0
+      let file = try usePart ? part!.current : library.audio(id)
+      try playback.play(url: file, from: at - offset) {
         time, active in
-        self.emit("position", ["id": id, "time": time, "playing": active] as Object)
+        self.emit("position", ["id": id, "time": time + offset, "playing": active] as Object)
       }
     case "pause": playback.stop()
     default: throw Problem("无效操作")

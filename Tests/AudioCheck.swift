@@ -4,7 +4,7 @@ import Foundation
 
 // Never access the microphone or start a system tap from the automated suite.
 @main struct AudioCheck {
-  @MainActor static func main() throws {
+  @MainActor static func main() async throws {
     let suite = "notetaker.tests.\(UUID().uuidString)"
     let prefs = UserDefaults(suiteName: suite)!
     defer { prefs.removePersistentDomain(forName: suite) }
@@ -56,12 +56,63 @@ import Foundation
     listening.lastSound = 184
     precondition(listening.status(at: 184.1) == "sound")
     print("AUDIO SCOPE, PRIVACY, RESTORE AND SILENCE OK")
+    try await checkConnection()
 
     for rate in [44100.0, 48000.0] {
       for interleaved in [true, false] {
         try checkPCM(rate: rate, interleaved: interleaved)
       }
     }
+  }
+
+  static func checkConnection() async throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(
+      UUID().uuidString + ".caf")
+    defer { try? FileManager.default.removeItem(at: url) }
+    let fmt = AVAudioFormat(
+      commonFormat: .pcmFormatInt16, sampleRate: 16000, channels: 1, interleaved: false)!
+    let file = try AVAudioFile(forWriting: url, settings: fmt.settings)
+    file.close()
+    var attempts = 0
+    let value = try ComputerAudio.connect(url: url) {
+      attempts += 1
+      if attempts == 1 { throw ComputerAudio.ConnectionTimedOut() }
+      return "connected"
+    }
+    precondition(attempts == 2 && value == "connected")
+    attempts = 0
+    do {
+      try ComputerAudio.connect(url: url) {
+        attempts += 1
+        throw Problem("Access denied")
+      }
+    } catch is Problem {}
+    precondition(attempts == 1)
+    let cancelled = Task.detached {
+      try ComputerAudio.connect(url: url) {
+        precondition(!Task.isCancelled)
+        withUnsafeCurrentTask { $0?.cancel() }
+        throw ComputerAudio.ConnectionTimedOut()
+      }
+    }
+    do {
+      _ = try await cancelled.value
+      preconditionFailure("A cancelled connection must not be restarted")
+    } catch is CancellationError {}
+    let written = try AVAudioFile(forWriting: url, settings: fmt.settings)
+    let buf = AVAudioPCMBuffer(pcmFormat: written.processingFormat, frameCapacity: 100)!
+    buf.frameLength = 100
+    try written.write(from: buf)
+    written.close()
+    attempts = 0
+    do {
+      try ComputerAudio.connect(url: url) {
+        attempts += 1
+        throw ComputerAudio.ConnectionTimedOut()
+      }
+    } catch is ComputerAudio.ConnectionTimedOut {}
+    precondition(attempts == 1)
+    print("CONNECTION TIMEOUT, DENIAL, CANCELLATION AND AUDIO PRESERVATION OK")
   }
 
   static func checkPCM(rate: Double, interleaved: Bool) throws {

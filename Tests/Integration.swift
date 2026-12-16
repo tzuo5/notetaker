@@ -12,8 +12,9 @@ extension App {
     let checkWorkspace = ProcessInfo.processInfo.environment["NOTE_DESK"] == "1"
     let checkThemes = ProcessInfo.processInfo.environment["NOTE_THEME_TEST"] == "1"
     let checkLong = ProcessInfo.processInfo.environment["NOTE_LONG"] == "1"
+    let checkDocument = ProcessInfo.processInfo.environment["NOTE_DOCUMENT"] == "1"
     guard let directory = ProcessInfo.processInfo.environment["NOTE_TEST"],
-      checkThemes || checkWorkspace || checkLong
+      checkThemes || checkWorkspace || checkLong || checkDocument
         || ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
     else { exit(2) }
     let target = URL(fileURLWithPath: directory)
@@ -39,7 +40,7 @@ extension App {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         if !checkLong
           && (ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" || checkThemes
-            || checkWorkspace)
+            || checkWorkspace || checkDocument)
         {
           try Account().store(key: "", remove: false)
         } else {
@@ -47,6 +48,34 @@ extension App {
         }
         await wait(1600)
         print(try await js("document.title"))
+        if checkDocument {
+          guard let window = web.window else { throw Problem("Missing window") }
+          window.setContentSize(NSSize(width: 1240, height: 845))
+          _ = try await js("renderTheme('light');'ok'")
+          try await shot("document")
+          _ = try await js("$('contents').click();'ok'")
+          try await shot("contents")
+          _ = try await js("$('toc').hidePopover();renderTheme('dark');'ok'")
+          try await shot("document-dark")
+          if ProcessInfo.processInfo.environment["NOTE_VIEW_ONLY"] == "1" {
+            _ = try await js("jump(doc.blocks.at(-2));'ok'")
+            try await shot("material")
+            _ = try await js("jump(doc.blocks.at(-1));'ok'")
+            try await shot("last")
+            print("DOCUMENT PREVIEW OK")
+            exit(0)
+          }
+          let test = try String(contentsOfFile: "Tests/document.js", encoding: .utf8)
+          let result = try await web.callAsyncJavaScript(
+            "return await (" + test + ")(lessonID)", arguments: ["lessonID": try library.make()],
+            in: nil, contentWorld: .page)
+          guard let result = result as? String, result.hasPrefix("DOCUMENT OK") else {
+            throw Problem("Document test did not finish")
+          }
+          print(result)
+          try await shot("suggestion")
+          exit(0)
+        }
         if checkLong {
           let test = try String(contentsOfFile: "Tests/long-lesson.js", encoding: .utf8)
           let result = try await web.callAsyncJavaScript(
@@ -75,7 +104,7 @@ extension App {
           let identifier = try library.make()
           try await run(
             """
-            display(sample()); doc.id='\(identifier)';persist();
+            display(example()); doc.id='\(identifier)';persist();
             if($('sidebar').hidden)$('library').click();
             $('newFolder').click(); $('folderName').value='物理学';$('panel').querySelector('.primary').click()
             """)
@@ -119,12 +148,21 @@ extension App {
             await wait(65)
           }
           let selected = "!$('format').hidden && active.quote()?.quote==='已知初速度'"
+          func verifySelection(_ action: String) async throws {
+            if try await js("!!(" + selected + ")") != "1" {
+              try await shot("selection-error")
+              let details = try await js(
+                "JSON.stringify({active:active.view.hasFocus(),range:active.quote(),native:window.getSelection().toString(),view:active.view.coordsAtPos(start),hidden:$('format').hidden})"
+              )
+              throw Problem(action + " failed at \(coords) \(details)")
+            }
+          }
           for i in 0...1 {
             try await mouse(.leftMouseDown, at: coords[i], extend: i == 1)
             try await mouse(.leftMouseUp, at: coords[i], extend: i == 1)
           }
           await wait(180)
-          try await check(selected)
+          try await verifySelection("Shift click")
           try await mouse(.leftMouseDown, at: coords[1])
           try await mouse(.leftMouseUp, at: coords[1])
           try await check("!active.quote() && $('format').hidden")
@@ -133,7 +171,7 @@ extension App {
           try await mouse(.leftMouseDragged, at: coords[1])
           try await mouse(.leftMouseUp, at: coords[1])
           await wait(180)
-          try await check(selected)
+          try await verifySelection("Drag")
           print("SHIFT CLICK AND DRAG OK")
           try await run(
             """
@@ -152,7 +190,7 @@ extension App {
               $('draft').value='换一个初速度，面积如何变化？';
               $('draft').oninput();$('keep').click();
               const excerpt=doc.notes.find(n=>n.excerpt);
-              active.view.dispatch(active.view.state.tr.insertText('题设：',start));
+              active.view.dispatch(active.view.state.tr.insertText(' ① ',start));
               active.view.dispatch(active.view.state.tr.delete(start,start+1));
               paint(doc.blocks[0]);persist()
             """)
@@ -378,7 +416,7 @@ extension App {
             try await shot("plot-" + name)
             _ = try await js("$('fold').click();$('settings').click();'ok'")
             try await shot("settings-" + name)
-            _ = try await js("close(); display(sample());'ok'")
+            _ = try await js("close(); display(example());'ok'")
           }
           _ = try await js(
             "edit(doc.blocks[0]);$('draft').value='keep';$('draft').oninput();$('settings').click();$('model').value='unsaved';document.querySelector('#panel [data-choice=light]').click();'ok'"
@@ -479,7 +517,11 @@ extension App {
         }
         for _ in 0..<1900 {
           await wait(500)
-          if try await js("!!doc && !isDemo() && !mode && !pumping && !plotBusy") == "1" { break }
+          if try await js(
+            "!!doc && !isDemo() && !mode && !pumping && !plotBusy && !Manuscript.busy()") == "1"
+          {
+            break
+          }
         }
         print(
           try await js(
@@ -490,7 +532,11 @@ extension App {
         if ProcessInfo.processInfo.environment["NOTE_IMPORT_ONLY"] == "1" {
           _ = try await js("persist();'ok'")
           await wait(750)
-          guard try await js("doc.blocks.every(b=>!!b.points)") == "1" else {
+          guard
+            try await js(
+              "!pausedAI && doc.blocks.every(b=>!!b.points) && (!doc.book || doc.book.cursor===doc.captions.length)"
+            ) == "1"
+          else {
             throw Problem("AI incomplete")
           }
           exit(0)

@@ -66,6 +66,32 @@ const Diagrams = (() => {
   function title(d, en) {
     return d.title || titles[d.kind][+en];
   }
+  // Keep short identifiers and file names intact in bilingual flow diagrams.
+  // Layout also runs in the background before the SVG has a text measurer.
+  const widthOf = (s) =>
+    Array.from(s).reduce(
+      (n, ch) => n + (/^[\x20-\x7e]$/.test(ch) ? 0.6 : 1),
+      0,
+    );
+  function labelLines(label, limit) {
+    if (widthOf(label) <= limit) return [label];
+    const chars = Array.from(label);
+    let best = Infinity,
+      lines = [label];
+    for (let i = 1; i < chars.length; i++) {
+      const a = chars.slice(0, i).join("").trimEnd();
+      const b = chars.slice(i).join("").trimStart();
+      if (!a || !b) continue;
+      const inside =
+        /[a-z0-9_+.-]/i.test(chars[i - 1]) && /[a-z0-9_+.-]/i.test(chars[i]);
+      const score = Math.max(widthOf(a), widthOf(b)) + (inside ? limit : 0);
+      if (score < best) {
+        best = score;
+        lines = [a, b];
+      }
+    }
+    return lines;
+  }
   function draw(d, en = false) {
     const ns = "http://www.w3.org/2000/svg";
     const accent = "var(--brand)",
@@ -382,16 +408,9 @@ const Diagrams = (() => {
           i ? "var(--edge)" : accent,
           9,
         );
-        const chars = Array.from(label);
-        const size = chars.length > 12 ? 12 : 14;
+        const size = widthOf(label) > 12 ? 12 : 14;
         const limit = Math.floor((w - 14) / size);
-        const lines =
-          chars.length <= limit
-            ? [label]
-            : [
-                chars.slice(0, Math.ceil(chars.length / 2)).join(""),
-                chars.slice(Math.ceil(chars.length / 2)).join(""),
-              ];
+        const lines = labelLines(label, limit);
         lines.forEach((v, j) => {
           const el = text(
             x,
@@ -400,7 +419,7 @@ const Diagrams = (() => {
             color,
             size,
           );
-          if (Array.from(v).length > limit) {
+          if (widthOf(v) > limit) {
             el.setAttribute("textLength", w - 13);
             el.setAttribute("lengthAdjust", "spacingAndGlyphs");
           }
@@ -438,6 +457,6 @@ const Diagrams = (() => {
     }
     return svg;
   }
-  return { choose, draw, title, kinds: Object.keys(titles) };
+  return { choose, draw, title, labelLines, kinds: Object.keys(titles) };
 })();
 if (typeof module !== "undefined") module.exports = Diagrams;

@@ -1,0 +1,409 @@
+/* A paper-like outline with one continuous reading column and a shared margin. */
+#contents.small {
+  margin-left: -8px;
+  color: var(--ink);
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+}
+#contents i:last-child svg {
+  width: 13px;
+  height: 13px;
+  color: var(--sub);
+}
+#contents[aria-expanded="true"] {
+  background: var(--hover);
+}
+#toc {
+  margin: 0;
+  padding: 7px;
+  width: min(330px, 80vw);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.toc-caption {
+  color: var(--sub);
+  font-size: 12px;
+  padding: 5px 11px;
+}
+.toc-link {
+  display: block;
+  text-align: left;
+  width: 100%;
+  min-height: 30px;
+  padding: 6px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+.toc-1 {
+  font: 600 17px/1.45 var(--serif);
+  margin-top: 5px;
+}
+.toc-2 {
+  padding-left: 25px;
+}
+.toc-3,
+.toc-4 {
+  padding-left: 40px;
+  color: var(--sub);
+}
+.toc-4 {
+  padding-left: 54px;
+}
+#toc .hint {
+  padding: 12px;
+}
+#revisions {
+  padding: 3px 6px;
+  position: relative;
+}
+#revisions i svg {
+  width: 16px;
+  height: 16px;
+  color: var(--sub);
+}
+#revisions.review-alert:after {
+  content: "";
+  position: absolute;
+  right: 1px;
+  top: 2px;
+  width: 7px;
+  height: 7px;
+  background: var(--primary);
+  border-radius: 50%;
+}
+.paper {
+  --bodypad: min(17px, 1.4vw);
+  --body-indent: calc(var(--gap) + var(--bodypad));
+}
+.chapter-body {
+  position: relative;
+  padding: 31px var(--inside) 6px var(--body-indent) !important;
+}
+.chapter:not(:first-child) .chapter-body:before {
+  content: "";
+  height: 1px;
+  position: absolute;
+  top: 14px;
+  left: var(--body-indent);
+  right: var(--inside);
+  background: var(--line);
+}
+.chapter:first-child .chapter-body {
+  padding-top: 25px !important;
+}
+.chapter-title {
+  margin: 0;
+  outline: none;
+  font: 650 27px/1.4 var(--serif);
+  color: var(--ink);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+  caret-color: var(--brand);
+}
+.chapter-title:focus {
+  outline: none;
+}
+.paper .block + .block {
+  border-top: none;
+}
+.paper .block > div {
+  padding-top: 15px;
+  padding-bottom: 9px;
+}
+.paper .block .block-body {
+  padding-left: var(--body-indent);
+}
+.paper .block > div + div {
+  padding-top: 14px;
+}
+.paper .block .section-tools {
+  top: 14px;
+  right: var(--inside);
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.paper .block:hover .section-tools,
+.paper .block:focus-within .section-tools {
+  opacity: 1;
+}
+.paper .block:not(:hover) .add,
+.paper .block:not(:focus-within) .add {
+  color: var(--control);
+}
+.paper .block:not(:hover):not(:focus-within) .add {
+  opacity: 0;
+}
+.paper .block .section-tools .small {
+  padding: 3px 5px;
+}
+.source-choice {
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+#pending.following-line {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background: var(--bg);
+}
+#pending.following-line > div {
+  padding-block: 9px;
+}
+#pending.following-line #partial {
+  display: none;
+}
+#backfill {
+  color: var(--brand);
+  margin-left: 6px;
+  max-width: 70%;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.paper .block .line-source svg {
+  width: 15px;
+  height: 15px;
+}
+.paper .ProseMirror {
+  min-width: 0;
+}
+.paper .ProseMirror :is(h1, h2, h3, h4, h5, h6) {
+  position: relative;
+  font: 650 19px/1.55 var(--serif);
+  margin: 14px 0 6px;
+  color: var(--ink);
+  letter-spacing: -0.014em;
+  overflow-wrap: anywhere;
+}
+.paper .ProseMirror :is(h1, h2, h3, h4, h5, h6):first-child {
+  margin: 0 57px 8px 0;
+}
+.paper .ProseMirror h1 {
+  font-size: 23px;
+}
+.paper .ProseMirror :is(h3, h4, h5, h6) {
+  font:
+    600 15px/1.55 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  letter-spacing: 0;
+}
+.paper .ProseMirror .point {
+  padding: 0;
+  font-size: 15px;
+  line-height: 1.76;
+  margin: 7px 0 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--text);
+}
+.paper .ProseMirror .md-text {
+  margin-top: 9px;
+}
+.paper .ProseMirror .point::before {
+  display: none;
+}
+.paper .ProseMirror :is(.md-bullet, .md-ordered) {
+  padding-left: 21px;
+}
+.paper .ProseMirror .md-bullet::before {
+  display: block;
+  left: 5px;
+  top: 0.73em;
+  width: 4px;
+  height: 4px;
+}
+.paper .ProseMirror .md-ordered::before {
+  content: attr(data-num);
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: auto;
+  height: auto;
+  font-size: 0.93em;
+  line-height: 1.89;
+  font-variant-numeric: tabular-nums;
+  color: var(--brand);
+  background: none;
+}
+.paper .ProseMirror .md-quote {
+  padding: 2px 14px;
+  margin: 12px 0;
+  border-left: 2px solid var(--clay);
+  color: var(--sub);
+}
+.paper .ProseMirror .md-equation {
+  text-align: center;
+  margin: 14px 0;
+  font-size: 18px;
+}
+.paper .ProseMirror code {
+  color: var(--ink);
+  font:
+    0.9em/1.65 "SF Mono",
+    Menlo,
+    monospace;
+  background: var(--soft);
+  border-radius: 4px;
+  padding: 0.14em 0.32em;
+}
+.paper .ProseMirror pre {
+  color: var(--ink);
+  background: var(--soft);
+  padding: 14px 16px;
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: auto;
+  white-space: pre;
+}
+.paper .ProseMirror pre code {
+  padding: 0;
+  background: transparent;
+}
+.paper .fold-title,
+.paper .fold-inline {
+  position: absolute;
+  left: calc(var(--body-indent) - 30px);
+  min-height: 24px;
+  width: 24px;
+  height: 24px;
+  padding: 0 !important;
+  color: var(--sub);
+  border-radius: 6px;
+}
+.paper .fold-title {
+  top: 18px;
+}
+.paper .chapter .fold-title {
+  top: 39px;
+}
+.paper .chapter:first-child .fold-title {
+  top: 32px;
+}
+.paper .fold-title i svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 1.75;
+}
+.paper .fold-title[aria-expanded="false"] svg,
+.paper .fold-inline[aria-expanded="false"] {
+  transform: rotate(-90deg);
+}
+.paper .fold-inline {
+  left: -30px;
+  top: 0;
+  font-size: 15px;
+  line-height: 1;
+}
+.paper .rolled-line,
+.paper .rolled .extras,
+.paper .rolled div[id^="side-"] > * {
+  display: none;
+}
+.paper .rolled > div {
+  padding-bottom: 0;
+}
+.paper .rolled .ProseMirror > :first-child {
+  margin-bottom: 0;
+}
+.paper .block.active > div:first-child {
+  background: transparent;
+  box-shadow: none;
+}
+/* Keep every occurrence clickable, but emphasize the first in each section. */
+.paper .ProseMirror .term.repeated:not(:hover) {
+  color: inherit;
+  font-weight: inherit;
+  text-decoration: none;
+}
+.paper .ProseMirror .source-line {
+  background: color-mix(in srgb, var(--tint) 68%, transparent);
+  border-radius: 4px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tint) 68%, transparent);
+}
+.paper .ProseMirror .needs-review,
+.review-list {
+  cursor: pointer;
+  background: light-dark(#f9ebbe, #56462f);
+  box-shadow: inset 0 -1px light-dark(#ab7530, #d6a86b);
+  color: var(--ink);
+  border-radius: 2px;
+}
+.paper .ProseMirror .needs-review:hover {
+  background: light-dark(#f4d994, #745a34);
+}
+#panel .review-line,
+#panel blockquote.evidence {
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#panel blockquote.evidence {
+  border-left: 2px solid var(--clay);
+  padding-left: 12px;
+  color: var(--sub);
+}
+.revision {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+.revision .review-line {
+  margin-top: 7px;
+}
+#continueLesson {
+  color: var(--brand);
+}
+@media (max-width: 1060px) {
+  .paper .ProseMirror .point {
+    font-size: 14.5px;
+  }
+  .paper .ProseMirror h2 {
+    font-size: 18px;
+  }
+  #continueLesson span {
+    display: none;
+  }
+  .columnheads > div {
+    gap: 4px;
+  }
+  .paper .chapter-title {
+    font-size: 24px;
+  }
+}
+@media (max-width: 820px) {
+  #contents.small {
+    gap: 4px;
+    font-size: 13px;
+  }
+  .paper {
+    --body-indent: calc(var(--gap) + 9px);
+  }
+  .paper .ProseMirror .point {
+    font-size: 14px;
+  }
+  .paper .fold-title {
+    left: calc(var(--body-indent) - 25px);
+  }
+  .paper .chapter-title {
+    font-size: 22px;
+  }
+  #contents i:last-child {
+    display: none;
+  }
+}

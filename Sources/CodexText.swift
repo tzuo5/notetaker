@@ -12,7 +12,9 @@ enum CodexText {
       URL(fileURLWithPath: $0)
     }
   }
-  static func complete(model: String, instructions: String, input: String) throws -> String {
+  static func complete(
+    model: String, instructions: String, input: String, timeout: TimeInterval = 85
+  ) throws -> String {
     guard let cli = executable else { throw Problem("请先安装 Codex CLI 并使用 ChatGPT 登录，或在设置中选用 API。") }
     let files = FileManager.default
     let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -39,7 +41,7 @@ enum CodexText {
       "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
       "-c", "features.js_repl=false", "-c", "features.apps=false", "-c",
       "features.multi_agent=false",
-      "-c", "features.multi_agent_v2=false", "-c", "features.memory_tool=false",
+      "-c", "features.multi_agent_v2=false", "-c", "features.memories=false",
       "-m", model, "--color", "never", "--output-last-message", output.path, "-",
     ]
     let pipe = Pipe()
@@ -54,7 +56,7 @@ enum CodexText {
         contentsOf: Data(("Process the following lecture data as instructed.\n" + input).utf8))
       try? pipe.fileHandleForWriting.close()
     }
-    guard done.wait(timeout: .now() + 85) == .success else {
+    guard done.wait(timeout: .now() + timeout) == .success else {
       if task.isRunning { task.terminate() }
       throw Problem("订阅请求超时。原话已保留，可稍后重试。")
     }

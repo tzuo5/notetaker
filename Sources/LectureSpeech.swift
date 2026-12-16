@@ -153,10 +153,12 @@ private final class Microphone {
 final class LectureSpeech {
   private var mic: Microphone?
   private var system: ComputerAudio?
+  private var connecting: Task<AsyncStream<AnalyzerInput>, Error>?
   private var monitor: Task<Void, Never>?
   private var listening = ListeningState(start: 0)
   private var recordingActivity: NSObjectProtocol?
   private func stopInput() {
+    connecting?.cancel()
     monitor?.cancel()
     monitor = nil
     system?.stop()
@@ -245,13 +247,32 @@ final class LectureSpeech {
       let url = folder.appendingPathComponent("audio.caf")
       if lesson.computer {
         let audio = ComputerAudio()
+        onState("正在连接电脑声音，请留意系统授权提示…", 0)
+        let signal: () -> Void = { [weak self] in
+          Task { @MainActor in self?.listening.lastSound = ProcessInfo.processInfo.systemUptime }
+        }
+        // During connection the background task owns the tap exclusively.
+        // stopInput cancels it instead of destroying a device mid-authorization.
+        let request = Task.detached(priority: .userInitiated) {
+          try ComputerAudio.connect(url: url) {
+            try audio.start(lesson, format: format, url: url, signal: signal, failure: failure)
+          }
+        }
+        connecting = request
+        defer { connecting = nil }
+        do {
+          input = try await request.value
+        } catch {
+          if let failure = self.error { throw failure }
+          if interrupted { return }
+          throw error
+        }
+        if interrupted {
+          audio.stop()
+          if let error { throw error }
+          return
+        }
         system = audio
-        onState("正在连接电脑声音…", 0)
-        input = try audio.start(
-          lesson, format: format, url: url,
-          signal: { [weak self] in
-            Task { @MainActor in self?.listening.lastSound = ProcessInfo.processInfo.systemUptime }
-          }, failure: failure)
         listening = ListeningState(start: ProcessInfo.processInfo.systemUptime)
         monitor = Task { [weak self] in
           var previous = ""

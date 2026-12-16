@@ -13,11 +13,14 @@
     <link rel="stylesheet" href="prosemirror.css" />
     <link rel="stylesheet" href="app.css" />
     <link rel="stylesheet" href="workspace.css" />
+    <link rel="stylesheet" href="document.css" />
     <script src="katex/katex.min.js" defer></script>
     <script src="core.js" defer></script>
+    <script src="paper.js" defer></script>
     <script src="editor.js" defer></script>
     <script src="diagrams.js" defer></script>
     <script src="workspace.js" defer></script>
+    <script src="document.js" defer></script>
     <script src="app.js" defer></script>
   </head>
   <body>
@@ -109,6 +112,9 @@
               maxlength="118"
               placeholder="未命名课堂"
             />
+            <button id="continueLesson" hidden title="在原录音后接着记录">
+              <i data-i="sound"></i><span>接着上课</span>
+            </button>
             <button id="slides" title="附加可提取文字的 PDF">
               <i data-i="attach"></i><span>添加课件</span>
             </button>
@@ -125,9 +131,25 @@
         </section>
         <div class="columnheads grid">
           <div>
-            <i data-i="list"></i>课堂大纲<span id="progress"></span
+            <button
+              id="contents"
+              class="small"
+              aria-haspopup="true"
+              aria-expanded="false"
+            >
+              <i data-i="list"></i>课堂大纲<i data-i="down"></i></button
+            ><span id="progress"></span
             ><button id="cards" class="small">
               <i data-i="cards"></i>概念卡<span id="cardCount"></span>
+            </button>
+            <button
+              id="revisions"
+              class="small"
+              hidden
+              aria-label="正文历史版本"
+              title="正文历史版本"
+            >
+              <i data-i="history"></i>
             </button>
             <button id="suspend" class="small" hidden>暂停整理</button>
             <button id="retry" class="small" hidden>继续整理</button>
@@ -146,6 +168,7 @@
             <div>
               <span class="pulse"></span
               ><span id="listening" role="status">正在讲</span>
+              <button id="backfill" class="small" hidden></button>
               <span id="partial"></span>
             </div>
             <div>
@@ -178,6 +201,7 @@
         </section>
       </div>
     </div>
+    <nav id="toc" aria-label="本文目录" popover="auto"></nav>
     <div id="format" role="toolbar" aria-label="编辑选中文字" hidden></div>
     <aside id="editor" hidden>
       <div class="row">

@@ -1,8 +1,14 @@
 "use strict";
 const $ = (id) => document.getElementById(id);
-const mac = (method, data = {}) =>
-  window.webkit.messageHandlers.mac.postMessage({ method, ...data });
+const mac = async (method, data = {}) => {
+  const value = await window.webkit.messageHandlers.mac.postMessage({
+    method,
+    ...data,
+  });
+  return method === "load" ? JSON.parse(value) : value;
+};
 const paths = {
+  history: "M3 12a9 9 0 119 9 9 9 0 01-7-3M3 4v8h7M12 7v5l3 2",
   lesson: "M2 5q5-2 10 1q5-3 10-1v14q-5-2-10 1q-5-3-10-1ZM12 6v14",
   computer: "M3 17V5h18v12zM2 20h20M7 10v2m3-4v6m4-7v8m3-5v2",
   reload: "M20 10a8 8 0 1 0-.5 6M20 4v6h-6",
@@ -282,6 +288,31 @@ function sample() {
     ],
   };
 }
+function example() {
+  const note = sample();
+  note.book = {
+    ...Paper.create(),
+    cursor: note.captions.length,
+    chapters: [{ id: "c0", title: "速度、位移与力" }],
+  };
+  for (const b of note.blocks) {
+    const first = note.captions.findIndex((c) => c.block === b.id);
+    b.chapter = "c0";
+    b.terms ||= [];
+    b.lines = [
+      { id: b.id, md: "## " + b.title, source: first },
+      ...b.points.map((md, i) => ({
+        id: b.id + (i + 1),
+        md,
+        source: note.captions[first + i]?.block === b.id ? first + i : first,
+      })),
+    ];
+    for (const [i, c] of note.captions.entries())
+      if (c.block === b.id) c.line = b.lines[i - first + 1]?.id || b.id;
+  }
+  note.notes[0].line = "b1";
+  return note;
+}
 const isDemo = () => doc.id === "sample";
 function persist() {
   clearTimeout(saveTimer);
@@ -377,13 +408,15 @@ function cardContent(b, t, box) {
   );
   detail(en ? "Watch for" : "易混点", t.pitfall);
   const source =
+    doc.captions[t.source] ||
     doc.captions.find(
       (c) =>
         c.block === b.id && c.text.toLowerCase().includes(t.word.toLowerCase()),
-    ) || doc.captions.find((c) => c.block === b.id);
+    ) ||
+    doc.captions.find((c) => c.block === b.id);
   if (source) content.append(mk("blockquote", "", source.text.slice(0, 260)));
   const locate = action(
-    "回到大纲  ·  " + Core.time(b.start),
+    "回到大纲  ·  " + Core.time(source?.start ?? b.start),
     () => {
       if ($("dialog").open) close();
       $("sticker").hidden = true;
@@ -583,7 +616,14 @@ function paintNotes(b) {
   const side = $("side-" + b.id);
   if (!side) return;
   side.replaceChildren();
-  for (const n of doc.notes.filter((n) => n.block === b.id)) {
+  const existing = doc.notes.filter((n) => n.block === b.id);
+  if (b.lines)
+    existing.sort(
+      (a, c) =>
+        b.lines.findIndex((l) => l.id === a.line) -
+        b.lines.findIndex((l) => l.id === c.line),
+    );
+  for (const n of existing) {
     const btn = action(
       n.draft || n.messages[0]?.question || "编辑中…",
       (e) => {
@@ -595,6 +635,7 @@ function paintNotes(b) {
     if (n.excerpt) btn.prepend(mk("span", "excerpt", "“" + n.quote + "”"));
     if (n.messages.length)
       btn.append(mk("span", "source", n.messages.length + " 次追问　›"));
+    if (n.line) btn.dataset.line = n.line;
     side.append(btn);
   }
   const add = action(
@@ -607,7 +648,15 @@ function paintNotes(b) {
   );
   add.prepend(icon("plus"));
   side.append(add);
-  side.onclick = () => edit(b);
+  side.onclick = (e) => {
+    if (b.lines) {
+      const id = Manuscript.nearby(b, e.clientY);
+      const ref = doc.captions[b.lines.find((l) => l.id === id)?.source];
+      selection = ref ? { ...ref, block: b.id, line: id } : null;
+    }
+    edit(b);
+  };
+  if (b.lines) Manuscript.align(b);
 }
 function equationDialog(initial, accept) {
   const panel = dialog("编辑公式");
@@ -716,6 +765,7 @@ function editFormula(b) {
     if (value === (b.formula || "")) return;
     b.formula = value;
     b.edited = true;
+    if (b.lines) b.formulaEdited = true;
     visualChanged(b, true);
     save();
   });
@@ -731,7 +781,9 @@ function paint(b) {
     $("outline").append(row);
   }
   // Late plot results must not rebuild an active editor or reset its selection.
-  if (Workspace.editing(b)?.isCurrent() && b.points) {
+  const api = Workspace.editing(b);
+  if (api && b.points && (api.isCurrent() || api.reconcile())) {
+    if (b.lines) api.refresh();
     renderExtras($("extras-" + b.id), b);
   } else {
     const body = mk("div", "block-body"),
@@ -754,8 +806,12 @@ function paint(b) {
       formula.setAttribute("aria-label", formula.title);
       head.append(formula);
     }
-    head.append(time);
-    body.append(num, head, host);
+    if (b.lines) Manuscript.tools(b, body, head);
+    else {
+      head.append(time);
+      body.append(num);
+    }
+    body.append(head, host);
     if (!ready) {
       host.append(mk("h3", "", "课堂原话"), mk("p", "point", raw(b)));
     }
@@ -807,9 +863,16 @@ function newLine(c, index) {
   row.append(stamp, label);
   $("lines").append(row);
 }
-function latest() {
-  if (follow && !document.activeElement.closest(".ProseMirror"))
-    $("scroll").scrollTop = $("scroll").scrollHeight;
+function latest(explicit = false) {
+  if (
+    !follow ||
+    (!explicit &&
+      document.activeElement.closest(".ProseMirror, .chapter-title"))
+  )
+    return;
+  if (mode === "record" && doc.book && Manuscript.followRecent(explicit))
+    return;
+  $("scroll").scrollTop = $("scroll").scrollHeight;
 }
 function latestCaption() {
   if (captionFollow) $("lines").scrollTop = $("lines").scrollHeight;
@@ -818,18 +881,35 @@ function setFollow(outline, captions) {
   follow = outline;
   captionFollow = captions;
   $("follow").hidden = follow || !mode;
+  if (follow) Manuscript.clearUnread();
+  if (!follow || !mode) $("pending").classList.remove("following-line");
   $("return").hidden = follow && captionFollow;
   $("return").textContent = mode ? "↓ 回到实时" : "↓ 回到末尾";
 }
-function jump(b, index) {
-  if (!b) return;
-  selection = doc.captions[index];
+function jump(b, index, line) {
+  if (!b) {
+    if (Number.isInteger(index)) {
+      setFollow(follow, false);
+      highlight(index, true);
+      toast("这句原话正在整理，可以先写下此刻的想法。");
+    }
+    return;
+  }
+  selection = line
+    ? { ...doc.captions[index], block: b.id, line }
+    : doc.captions[index];
   setFollow(false, false);
   showCaptions(true);
   document.querySelector(".block.active")?.classList.remove("active");
   const row = $("row-" + b.id);
+  const target = b.lines && Manuscript.reveal(b, selection?.line);
   row.classList.add("active");
-  $("scroll").scrollTop = row.offsetTop - 3;
+  $("scroll").scrollTop = target
+    ? row.offsetTop +
+      target.getBoundingClientRect().top -
+      row.getBoundingClientRect().top -
+      36
+    : row.offsetTop - 3;
   const ix = index ?? doc.captions.findIndex((c) => c.block === b.id);
   highlight(ix, true);
 }
@@ -856,7 +936,7 @@ $("pause").onclick = pause;
 $("return").onclick = $("follow").onclick = () => {
   selection = null;
   setFollow(true, true);
-  latest();
+  latest(true);
   latestCaption();
   document.querySelector(".block.active")?.classList.remove("active");
 };
@@ -917,12 +997,21 @@ function refresh() {
   );
   $("record").setAttribute("aria-label", $("record").textContent);
   $("record").classList.toggle("recording", !!mode);
+  $("continueLesson").hidden =
+    !!mode ||
+    !doc.book ||
+    !doc.audioSource ||
+    !doc.duration ||
+    doc.textOnly ||
+    isDemo() ||
+    account.provider === "local";
   $("pending").hidden = !mode;
   $("duration").textContent = Core.time(doc.duration);
   $("partial").textContent = partial;
   status();
 }
 function status() {
+  if (doc.book) return Manuscript.progress();
   const pending = doc.blocks.filter((b) => !b.points).length;
   $("progress").textContent =
     account.provider === "local"
@@ -965,6 +1054,7 @@ function display(note) {
   $("sticker").hidden = true;
   $("saved").textContent = isDemo() ? "示例中的修改仅本次有效" : "已保存到本机";
   $("outline").replaceChildren();
+  Manuscript.reset();
   $("lines").replaceChildren();
   setFollow(true, true);
   for (const b of doc.blocks) {
@@ -972,6 +1062,7 @@ function display(note) {
     if (b.graph && !b.plot) b.plotError = true;
     paint(b);
   }
+  if (doc.book) Manuscript.layout();
   doc.captions.forEach(newLine);
   if (!doc.captions.length && !mode)
     $("outline").append(
@@ -998,11 +1089,29 @@ function edit(b, n) {
     at,
     quote:
       selected?.text ||
-      (b ? raw(b) : partial || doc.captions.at(-1)?.text) ||
+      (b
+        ? b.lines
+          ? doc.captions[b.lines[0].source]?.text
+          : raw(b)
+        : partial || doc.captions.at(-1)?.text) ||
       "",
+    ...(b?.lines ? { line: selected?.line || b.lines[0].id } : {}),
     draft: "",
     messages: [],
   };
+  // When a finalized caption is already waiting for a topic, keep that
+  // source. The next sentence may start long after the student begins typing.
+  if (
+    !n &&
+    !b &&
+    doc.book &&
+    !partial &&
+    doc.book.cursor < doc.captions.length
+  ) {
+    const i = doc.captions.length - 1;
+    editor.waiting = i;
+    editor.at = doc.captions[i].start;
+  }
   if (b) Workspace.refresh(b);
   $("editor").hidden = false;
   $("quote").textContent =
@@ -1036,7 +1145,7 @@ function drawThread() {
 }
 function attach(n) {
   if (!doc.notes.includes(n)) doc.notes.push(n);
-  if (!n.block && doc.blocks.length && !mode)
+  if (!n.block && doc.blocks.length && !mode && !doc.book)
     n.block = Core.nearest(doc.blocks, n.at).id;
   save();
 }
@@ -1090,11 +1199,19 @@ $("ask").onclick = async () => {
     return toast("仅本机转写模式下不调用 AI，请先选择服务。");
   const b = doc.blocks.find((b) => b.id === n.block) || doc.blocks.at(-1);
   const i = doc.blocks.indexOf(b);
-  const context = doc.blocks
-    .slice(Math.max(i - 1, 0), i + 2)
-    .map(raw)
-    .join(" ")
-    .slice(0, 3100);
+  const context = doc.book
+    ? Core.relevant(
+        doc.captions.map((c) => c.text),
+        question + " " + n.quote,
+        1500,
+      ) +
+      "\n" +
+      (b ? raw(b).slice(0, 2200) : "")
+    : doc.blocks
+        .slice(Math.max(i - 1, 0), i + 2)
+        .map(raw)
+        .join(" ")
+        .slice(0, 3100);
   const payload = {
     question,
     quote: n.quote,
@@ -1154,6 +1271,7 @@ function seal(b) {
   else if (account.provider === "local") paint(b);
 }
 function append(c) {
+  if (doc.book) return Manuscript.received(c);
   let b = doc.blocks.at(-1);
   if (!b?.open) {
     b = { id: uid(), start: c.start, open: true };
@@ -1275,6 +1393,11 @@ $("suspend").onclick = () => {
   toast("本段完成后暂停，已整理的内容会保留。");
 };
 $("retry").onclick = () => {
+  if (doc.book) {
+    pausedAI = false;
+    Manuscript.flush();
+    return;
+  }
   remaining = doc.blocks.filter((b) => !b.open && !b.points);
   pausedAI = false;
   pump();
@@ -1285,7 +1408,7 @@ function fromMac(event, d) {
     return;
   }
   if (event === "action") {
-    if (!$("dialog").open) $(d).click();
+    if (!$("dialog").open && !$(d).hidden) $(d).click();
     return;
   }
   if (!doc || d.id !== doc.id) return;
@@ -1323,7 +1446,7 @@ function fromMac(event, d) {
       ? "请检查所选应用、播放器音量和 macOS 系统音频录制权限。"
       : "";
     // Finish the last spoken idea during a pause, without ending the class.
-    if (silent) seal(doc.blocks.at(-1));
+    if (silent) doc.book ? Manuscript.flush() : seal(doc.blocks.at(-1));
     latest();
     return;
   }
@@ -1331,7 +1454,7 @@ function fromMac(event, d) {
     working = d.state === "正在录音" ? "上课中 · " + doc.audioLabel : d.state;
     doc.duration = d.duration;
     refresh();
-    if (d.state === "正在录音") started = Date.now();
+    if (d.state === "正在录音") started = Date.now() - 1000 * (d.duration || 0);
   }
   if (event === "position") {
     const i = doc.captions.findLastIndex((c) => c.start <= d.time);
@@ -1352,7 +1475,10 @@ function fromMac(event, d) {
     partial = "";
     setFollow(follow, captionFollow);
     const last = doc.blocks.at(-1);
-    if (last) {
+    if (doc.book) {
+      Manuscript.bind();
+      Manuscript.flush();
+    } else if (last) {
       bindEarly(doc.captions.at(-1), last, true);
       seal(last);
       paintNotes(last);
@@ -1361,7 +1487,7 @@ function fromMac(event, d) {
       doc.failure = d.error;
       toast(d.error);
     }
-    if (!last)
+    if (!last && !doc.captions.length)
       $("outline").append(
         mk(
           "div",
@@ -1378,8 +1504,15 @@ function fromMac(event, d) {
 }
 window.fromMac = fromMac;
 setInterval(() => {
-  if (started && !playing)
-    $("duration").textContent = Core.time((Date.now() - started) / 1000);
+  if (!started || playing) return;
+  const at = (Date.now() - started) / 1000;
+  $("duration").textContent = Core.time(at);
+  if (mode === "record" && !$("pending").classList.contains("quiet")) {
+    const quiet = !partial && at - (doc.captions.at(-1)?.end || 0) > 25;
+    const label = quiet ? "暂未识别到新语句，仍在监听" : "正在听课";
+    if ($("listening").textContent !== label)
+      $("listening").textContent = label;
+  }
 }, 500);
 async function readyToLeave() {
   if (mode) {
@@ -1388,6 +1521,7 @@ async function readyToLeave() {
   }
   if (
     pumping ||
+    Manuscript.busy() ||
     plotBusy ||
     doc.notes.some((n) => n.messages.some((m) => !m.answer))
   ) {
@@ -1400,35 +1534,51 @@ async function readyToLeave() {
   return true;
 }
 let upcomingSlides = null;
-async function startNew(type, input = {}) {
+async function startNew(type, input = {}, resume = false) {
   if (!(await readyToLeave())) return;
-  const result = await mac("new", { mode: type, ...input });
+  const result = resume
+    ? { id: doc.id }
+    : await mac("new", { mode: type, ...input });
   if (!result) return;
   if ($("dialog").open) close();
   const cues =
     result.subtitles !== undefined ? Core.subtitles(result.subtitles) : null;
   $("listening").textContent = "正在讲";
+  $("backfill").hidden = true;
   $("pending").title = "";
   $("pending").classList.remove("quiet");
   mode = type;
   working = "正在准备…";
   started = 0;
-  display({
-    id: result.id,
-    ...(type === "record"
-      ? { audioSource: input.source, audioLabel: input.label }
-      : {}),
-    title:
-      result.name || "课堂笔记 · " + new Date().toLocaleDateString("zh-CN"),
-    date: Date.now(),
-    duration: cues?.at(-1).end || 0,
-    textOnly: !!cues,
-    language: account.language,
-    slides: upcomingSlides,
-    captions: [],
-    blocks: [],
-    notes: [],
-  });
+  if (resume) {
+    delete doc.failure;
+    if (upcomingSlides) doc.slides = upcomingSlides;
+    doc.audioSource = input.source;
+    doc.audioLabel = input.label;
+    refresh();
+    setFollow(true, true);
+    latest();
+    latestCaption();
+  } else
+    display({
+      id: result.id,
+      ...(account.provider !== "local"
+        ? { book: { ...Paper.create(), imported: type === "import" } }
+        : {}),
+      ...(type === "record"
+        ? { audioSource: input.source, audioLabel: input.label }
+        : {}),
+      title:
+        result.name || "课堂笔记 · " + new Date().toLocaleDateString("zh-CN"),
+      date: Date.now(),
+      duration: cues?.at(-1).end || 0,
+      textOnly: !!cues,
+      language: account.language,
+      slides: upcomingSlides,
+      captions: [],
+      blocks: [],
+      notes: [],
+    });
   upcomingSlides = null;
   try {
     await persist();
@@ -1445,6 +1595,7 @@ async function startNew(type, input = {}) {
     await mac("start", {
       id: doc.id,
       mode,
+      resume,
       ...input,
       language: doc.language === "zh-zh" ? "zh-CN" : "en-US",
     });
@@ -1564,7 +1715,7 @@ function inputChoice(panel, options) {
             label: select.selectedOptions[0].text,
           };
 }
-async function begin(type) {
+async function begin(type, resume = false) {
   if (mode) {
     if (type === "record" && !doc.textOnly) {
       working = mode === "record" ? "正在结束上课…" : "正在停止转写…";
@@ -1575,17 +1726,36 @@ async function begin(type) {
   }
   const options = type === "record" ? await mac("lessonOptions") : null;
   if (mode || $("dialog").open) return;
-  const panel = dialog(type === "record" ? "开始上课" : "导入录音、视频或字幕");
+  const panel = dialog(
+    type === "record"
+      ? resume
+        ? "接着上课"
+        : "开始上课"
+      : "导入录音、视频或字幕",
+  );
+  if (resume)
+    panel.append(
+      mk(
+        "p",
+        "hint",
+        "将从 " +
+          Core.time(doc.duration) +
+          " 继续记录在「" +
+          doc.title +
+          "」中，沿用原笔记语言。",
+      ),
+    );
+  const lang = resume ? doc.language : account.language;
   panel.append(
     mk(
       "p",
       "",
       "本机识别" +
-        (account.language === "zh-zh" ? "中文" : "英文") +
+        (lang === "zh-zh" ? "中文" : "英文") +
         "语音，" +
         (account.provider === "local"
           ? "仅保存原话和旁注。"
-          : (account.language === "en-en" ? "英文" : "中文") +
+          : (lang === "en-en" ? "英文" : "中文") +
             "大纲由 " +
             providers[account.provider][0] +
             " 生成。"),
@@ -1598,7 +1768,7 @@ async function begin(type) {
       "音频和笔记保存在本机。" +
         (account.provider === "local"
           ? ""
-          : "转写文本、相关课件摘录和你主动提交的问题会发送给所选模型，可能消耗订阅额度或 API 费用。") +
+          : "转写、课件摘录、相关正文及其修改会发给所选模型，可能消耗订阅额度或 API 费用。旁注只在你主动提问时发送。") +
         "请确认你有权录音和处理这些内容。",
     ),
   );
@@ -1634,14 +1804,14 @@ async function begin(type) {
     mk("div", "grow"),
     action("取消", close),
     action(
-      type === "record" ? "开始上课" : "选择文件…",
+      type === "record" ? (resume ? "接着上课" : "开始上课") : "选择文件…",
       async (event) => {
         const button = event.currentTarget;
         button.disabled = true;
         const input = getInput?.();
         if (type === "import") close();
         try {
-          await startNew(type, input);
+          await startNew(type, input, resume);
         } finally {
           button.disabled = false;
         }
@@ -1653,6 +1823,8 @@ async function begin(type) {
   if (options) {
     bar.lastElementChild.id = "confirmLesson";
     getInput = inputChoice(panel, options);
+    if (!$("confirmLesson").disabled)
+      $("confirmLesson").focus({ preventScroll: true });
   }
 }
 $("record").onclick = () => begin("record");
@@ -1757,7 +1929,11 @@ $("allnotes").onclick = () => {
         () => {
           close();
           const b = doc.blocks.find((b) => b.id === n.block);
-          if (b) jump(b);
+          if (b) {
+            const line = b.lines?.find((l) => l.id === n.line);
+            const i = doc.captions.findIndex((c) => c.start === n.at);
+            jump(b, i >= 0 ? i : line?.source, line?.id);
+          }
           edit(b, n);
         },
         "wide",
@@ -1765,16 +1941,34 @@ $("allnotes").onclick = () => {
     );
   }
 };
-$("export").onclick = () => {
+function exportMarkdown() {
   const md = ["# " + doc.title, ""];
+  let chapter;
   for (const b of doc.blocks) {
     const [heading, ...lines] = NotebookEditor.markdown(b);
-    md.push(
-      "## " + Core.time(b.start) + " " + heading,
-      "",
-      ...(lines.length ? lines : [raw(b)]).map((p) => "- " + p),
-      "",
-    );
+    if (b.lines) {
+      if (chapter !== b.chapter) {
+        chapter = b.chapter;
+        md.push(
+          "## " + doc.book.chapters.find((c) => c.id === chapter).title,
+          "",
+        );
+      }
+      let list = false;
+      for (let line of [heading, ...lines]) {
+        const item = /^(- |\d+\. )/.test(line);
+        if (!(item && list) && md.at(-1)) md.push("");
+        md.push(line.replace(/^(#{1,5}) /, "#$1 "));
+        list = item;
+      }
+      md.push("");
+    } else
+      md.push(
+        "## " + Core.time(b.start) + " " + heading,
+        "",
+        ...(lines.length ? lines : [raw(b)]).map((p) => "- " + p),
+        "",
+      );
     if (b.formula) md.push("$$", b.formula, "$$", "");
     const spec = Diagrams.choose(b);
     if (spec)
@@ -1829,8 +2023,10 @@ $("export").onclick = () => {
     "",
     ...doc.captions.map((c) => Core.time(c.start) + "　" + c.text + "\n"),
   );
-  return mac("export", { title: doc.title, text: md.join("\n") });
-};
+  return md.join("\n");
+}
+$("export").onclick = () =>
+  mac("export", { title: doc.title, text: exportMarkdown() });
 async function init() {
   const info = await mac("boot");
   renderTheme(info.appearance);
@@ -1838,6 +2034,7 @@ async function init() {
   account = info.account;
   canSub = info.codex;
   Workspace.init(info);
+  Manuscript.init();
   let last = info.library[0];
   if (last) {
     try {
@@ -1848,7 +2045,7 @@ async function init() {
       toast(e);
     }
   }
-  display(sample());
+  display(example());
 }
 new ResizeObserver(() => {
   document.querySelector(".columnheads").style.paddingRight =

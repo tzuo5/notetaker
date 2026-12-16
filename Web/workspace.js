@@ -112,6 +112,7 @@ const Workspace = (() => {
         async () => {
           if (
             pumping ||
+            Manuscript.busy() ||
             plotBusy ||
             mode ||
             editor ||
@@ -122,7 +123,7 @@ const Workspace = (() => {
             clearTimeout(saveTimer);
             entries = entries.filter((x) => x.id !== entry.id);
             delete shelf.locations[entry.id];
-            if (entry.id === doc.id) display(sample());
+            if (entry.id === doc.id) display(example());
             else save();
             await syncShelf();
             close();
@@ -146,7 +147,7 @@ const Workspace = (() => {
     if (narrow.matches) showSide(false);
     if (id === doc.id) return;
     if (!(await readyToLeave())) return;
-    const note = id === "sample" ? sample() : await mac("load", { id });
+    const note = id === "sample" ? example() : await mac("load", { id });
     display(note);
   }
   function renderTree() {
@@ -447,7 +448,10 @@ const Workspace = (() => {
     edit(b, {
       id: uid(),
       block: b.id,
-      at: b.start,
+      at:
+        selection.line && b.lines
+          ? Manuscript.timeFor(b, selection.line)
+          : b.start,
       draft: "",
       messages: [],
       excerpt: true,
@@ -465,6 +469,8 @@ const Workspace = (() => {
       math,
       transcript: raw(b),
       notes: () => notes(b),
+      project: (rows, changed) => Manuscript.project(b, rows, changed),
+      fold: (id) => Manuscript.fold(b, id),
       focus: () => {
         requestAnimationFrame(() => {
           if (api.view.hasFocus()) showFormat(api);
@@ -481,6 +487,8 @@ const Workspace = (() => {
     editors.set(b.id, api);
     host.onclick = (e) => {
       if (!window.getSelection().isCollapsed) return;
+      const suggestion = e.target.closest("[data-review]");
+      if (suggestion) return Manuscript.review(b, suggestion.dataset.review);
       const term = e.target.closest("[data-term]"),
         ref = e.target.closest("[data-annotation]");
       if (ref) {
@@ -500,6 +508,11 @@ const Workspace = (() => {
     scaleControls,
     current,
     dispose,
+    release(b) {
+      const api = editors.get(b);
+      if (api) api.destroy();
+      editors.delete(b);
+    },
     mount,
     refresh,
     annotate,

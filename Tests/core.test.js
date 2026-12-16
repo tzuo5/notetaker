@@ -2,6 +2,18 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const core = require("../Web/core.js");
+const diagrams = require("../Web/diagrams.js");
+test("flow labels keep identifiers intact in bilingual diagrams", () => {
+  assert.deepEqual(diagrams.labelLines("g++ 编译 hello.cc", 7), [
+    "g++ 编译",
+    "hello.cc",
+  ]);
+  assert.deepEqual(diagrams.labelLines("Input data", 7), ["Input data"]);
+  assert.deepEqual(diagrams.labelLines("生成新的可执行文件", 6), [
+    "生成新的",
+    "可执行文件",
+  ]);
+});
 
 test("Timed import preserves labels and handles SRT, VTT, Unicode, CRLF", () => {
   const srt =
