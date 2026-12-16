@@ -12,3 +12,9 @@ node_modules/
 *.mp4
 *.mov
 .env*
+*.vtt
+*.srt
+*.webm
+*.aiff
+*.mkv
+*.pdf

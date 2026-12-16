@@ -1,0 +1,1515 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const mac = (method, data = {}) =>
+  window.webkit.messageHandlers.mac.postMessage({ method, ...data });
+const paths = {
+  books: "M4 4h4v16H4zM10 4h3v16h-3zM15 5l3-1 4 15-3 1z",
+  upload: "M12 15V3M7 8l5-5 5 5M4 14v6h16v-6",
+  download: "M12 3v12M7 10l5 5 5-5M4 16v4h16v-4",
+  settings:
+    "M4 6h5m4 0h7M4 17h9m4 0h3M9 3v6m7 5v6M13 3v6m0 0H9m0-6h4M13 14v6h4v-6z",
+  mic: "M9 6a3 3 0 016 0v6a3 3 0 01-6 0zM5 11v1a7 7 0 0014 0v-1M12 19v3M9 22h6",
+  attach: "M9 12l6-6a2 2 0 013 3l-8 8a4 4 0 01-6-6l8-8a6 6 0 019 9L11 22",
+  list: "M4 5h2M10 5h10M4 12h2M10 12h10M4 19h2M10 19h10",
+  pen: "M4 16L16 4a3 3 0 014 4L8 20l-5 1zM14 6l4 4",
+  plus: "M5 12h14M12 5v14",
+  x: "M6 6l12 12M18 6L6 18",
+  down: "M6 9l6 6 6-6",
+  sound: "M3 10v4M7 6v12M11 3v18M15 8v8M19 5v14M22 10v4",
+  stop: "M6 6h12v12H6z",
+  up: "M6 15l6-6 6 6",
+};
+const mk = (tag, cls = "", text = "") => {
+  const el = document.createElement(tag);
+  el.className = cls;
+  el.textContent = text;
+  return el;
+};
+function icon(name) {
+  const i = mk("i");
+  i.innerHTML =
+    '<svg viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="' +
+    paths[name] +
+    '"/></svg>';
+  return i;
+}
+document
+  .querySelectorAll("i[data-i]")
+  .forEach((e) => e.replaceWith(icon(e.dataset.i)));
+const action = (title, fn, cls = "") => {
+  const el = mk("button", cls, title);
+  el.onclick = fn;
+  return el;
+};
+const uid = () => crypto.randomUUID();
+let doc,
+  account,
+  canSub,
+  mode = "",
+  working = "",
+  partial = "",
+  generation = 0,
+  saveTimer,
+  toastTimer,
+  editor,
+  selection,
+  tip;
+let follow = true,
+  captionFollow = true,
+  playing = false,
+  playIndex = -1,
+  remaining = [],
+  pumping = false,
+  plots = [],
+  plotBusy = false;
+let batchTimer,
+  started = 0,
+  pausedAI = false;
+const languages = {
+  "en-zh": "英 → 中",
+  "en-en": "英 → 英",
+  "zh-zh": "中 → 中",
+};
+const providers = {
+  sub: ["OpenAI 订阅 · Codex", "gpt-6.2-sol", ""],
+  openai: ["OpenAI API", "gpt-6.2-sol", "https://api.openai.com/v1"],
+  deepseek: ["DeepSeek", "deepseek-flash", "https://api.deepseek.com"],
+  gemini: [
+    "Google Gemini",
+    "gemini-4-hydrogen",
+    "https://generativelanguage.googleapis.com/v1beta/openai",
+  ],
+  router: ["OpenRouter", "openai/gpt-6.2-sol", "https://openrouter.ai/api/v1"],
+  custom: ["自定义 · OpenAI 兼容", "local-model", "http://127.0.0.1:1234/v1"],
+  local: ["仅本机转写", "local", ""],
+};
+function toast(text) {
+  const msg = String(text?.message || text);
+  if ($("dialog").open) {
+    const err = $("dialogMsg") || mk("p", "danger");
+    err.id = "dialogMsg";
+    err.textContent = msg;
+    $("panel").append(err);
+    return;
+  }
+  $("toast").textContent = msg;
+  $("toast").hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("toast").hidden = true), 5000);
+}
+window.addEventListener("unhandledrejection", (e) => toast(e.reason));
+function sample() {
+  const captions = [
+    [
+      0,
+      "Our train starts at two meters per second. Its acceleration is constant.",
+    ],
+    [5, "Four seconds later, its velocity is fourteen meters per second."],
+    [10, "The area under the velocity curve gives us the displacement."],
+    [
+      15,
+      "Split the shape into a rectangle and a triangle. That gives us thirty-two meters.",
+    ],
+    [21, "Now look at the slope of this line. It gives the acceleration."],
+  ].map(([start, text], i) => ({
+    start,
+    text,
+    end: start + 5,
+    block: ["a", "a", "b", "b", "c"][i],
+  }));
+  return {
+    id: "sample",
+    title: "运动学 · 从速度图读出位移",
+    date: Date.now(),
+    language: "en-zh",
+    captions,
+    duration: 26,
+    notes: [
+      {
+        id: "demo",
+        block: "b",
+        at: 10,
+        quote: captions[2].text,
+        draft: "如果速度变成负的，面积怎么算？",
+        messages: [],
+      },
+    ],
+    blocks: [
+      {
+        id: "a",
+        start: 0,
+        title: "匀加速直线运动",
+        points: [
+          "已知初速度 $v_0 = 2\\,\\mathrm{m/s}$，加速度 $a = 3\\,\\mathrm{m/s^2}$，持续时间为 4 秒。",
+          "加速度恒定时，速度随时间线性变化。",
+        ],
+        terms: [
+          {
+            word: "加速度",
+            definition: "速度随时间的变化率，也是速度–时间图中曲线的斜率。",
+          },
+        ],
+        formula:
+          "v(t) = v_0 + at \\quad\\Rightarrow\\quad v(4) = 2 + 3 \\times 4 = 14\\;\\mathrm{m/s}",
+      },
+      {
+        id: "b",
+        start: 10,
+        title: "位移与曲线下的面积",
+        points: [
+          "位移等于速度曲线与时间轴之间的有向面积。",
+          "长方形对应初速度贡献的 8 m，三角形对应加速多走的 24 m。",
+        ],
+        terms: [
+          {
+            word: "位移",
+            definition: "位置的变化量，Δx = x₂ − x₁。它包含方向，单位为米。",
+          },
+        ],
+        formula:
+          "\\Delta x = v_0 T + \\tfrac12 aT^2 = 8 + 24 = 32\\;\\mathrm{m}",
+        graph: "v(t) = 2 + 3t",
+        plot: {
+          title: "速度与时间的关系",
+          x: "t (s)",
+          y: "v (m/s)",
+          points: [
+            [0, 2],
+            [1, 5],
+            [2, 8],
+            [3, 11],
+            [4, 14],
+          ],
+          area: true,
+        },
+      },
+      {
+        id: "c",
+        start: 21,
+        title: "从斜率读出加速度",
+        points: ["速度每秒增加 3 m/s，斜率保持不变。"],
+        formula: "a = \\frac{14-2}{4} = 3\\;\\mathrm{m/s^2}",
+      },
+    ],
+  };
+}
+const isDemo = () => doc.id === "sample";
+function persist() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (!doc || isDemo()) return Promise.resolve();
+  $("saved").textContent = "正在保存…";
+  const id = doc.id;
+  return mac("save", { id, document: doc })
+    .then(() => {
+      if (doc.id === id) $("saved").textContent = "已保存到本机";
+    })
+    .catch((e) => {
+      $("saved").textContent = "保存失败";
+      toast(e);
+      throw e;
+    });
+}
+window.flush = persist;
+function save() {
+  if (!isDemo() && !saveTimer)
+    saveTimer = setTimeout(() => {
+      saveTimer = null;
+      persist();
+    }, 350);
+}
+function dialog(name) {
+  $("dialogTitle").textContent = name;
+  $("panel").replaceChildren();
+  if (!$("dialog").open) $("dialog").showModal();
+  return $("panel");
+}
+const close = () => $("dialog").close();
+$("closeDialog").onclick = close;
+function math(text, display = false) {
+  const el = mk(display ? "div" : "span", display ? "math" : "");
+  try {
+    katex.render(text, el, {
+      displayMode: display,
+      trust: false,
+      maxExpand: 350,
+      maxSize: 15,
+      throwOnError: true,
+      strict: "ignore",
+    });
+  } catch {
+    el.textContent = text;
+  }
+  return el;
+}
+function rich(el, value, b) {
+  const terms = (b?.terms || [])
+    .filter((t) => t.word)
+    .sort((a, b) => b.word.length - a.word.length);
+  for (const [i, text] of String(value)
+    .split(/\$([^$\n]{1,800})\$/g)
+    .entries()) {
+    if (i % 2) {
+      el.append(math(text));
+      continue;
+    }
+    let tail = text;
+    while (tail) {
+      let t,
+        at = Infinity;
+      for (const term of terms) {
+        const n = tail.indexOf(term.word);
+        if (n >= 0 && n < at) {
+          at = n;
+          t = term;
+        }
+      }
+      if (!t) {
+        el.append(tail);
+        break;
+      }
+      const word = action(
+        t.word + (t.pinned ? " ✦" : ""),
+        (e) => sticker(e.currentTarget, t, b),
+        "term",
+      );
+      el.append(tail.slice(0, at), word);
+      tail = tail.slice(at + t.word.length);
+    }
+  }
+  return el;
+}
+function sticker(button, t, b) {
+  const box = $("sticker"),
+    rect = button.getBoundingClientRect(),
+    bar = mk("div", "row");
+  tip = { button, t };
+  box.hidden = false;
+  bar.append(
+    mk("b", "", t.word),
+    mk("div", "grow"),
+    action(
+      t.pinned ? "取消钉住" : "钉住",
+      () => {
+        t.pinned = !t.pinned;
+        button.textContent = t.word + (t.pinned ? " ✦" : "");
+        save();
+        box.hidden = true;
+      },
+      "small",
+    ),
+  );
+  box.replaceChildren(bar, rich(mk("p"), t.definition));
+  box.style.left =
+    Math.min(innerWidth - 300, Math.max(12, rect.left - 18)) + "px";
+  box.style.top =
+    (rect.bottom + box.offsetHeight + 10 < innerHeight
+      ? rect.bottom + 7
+      : rect.top - box.offsetHeight - 7) + "px";
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!$("sticker").contains(e.target)) $("sticker").hidden = true;
+});
+function axisText(x) {
+  return x
+    .replace(/\\(mathrm|text|unit|operatorname)\{([^{}]+)\}/g, "$2")
+    .replace(/\\Delta/g, "Δ")
+    .replace(/\\omega/g, "ω")
+    .replace(/\\pi/g, "π")
+    .replace(/\\,|\\;/g, " ")
+    .replace(/[$\\{}]/g, "")
+    .slice(0, 30);
+}
+function chart(p) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 560 176");
+  svg.setAttribute("aria-label", p.title);
+  svg.setAttribute("role", "img");
+  function add(tag, attrs, text = "") {
+    const node = document.createElementNS(svg.namespaceURI, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    node.textContent = text;
+    svg.append(node);
+  }
+  const xs = p.points.map((a) => a[0]),
+    ys = p.points.concat(p.compare?.points || []).map((a) => a[1]);
+  const minX = xs[0],
+    maxX = xs.at(-1),
+    minY = Math.min(0, ...ys),
+    maxY = Math.max(0, ...ys) || (!minY ? 1 : 0);
+  const x = (n) => 64 + ((n - minX) / (maxX - minX)) * 463,
+    y = (n) => 137 - ((n - minY) / (maxY - minY)) * 109;
+  const label = (u, v, t, anchor = "middle") =>
+    add(
+      "text",
+      {
+        x: u,
+        y: v,
+        "text-anchor": anchor,
+        fill: "currentColor",
+        "font-size": 12,
+      },
+      t,
+    );
+  const fmt = (v) => Number(v.toPrecision(4));
+  for (let i = 0; i <= 4; i++) {
+    const a = minX + ((maxX - minX) * i) / 4,
+      b = minY + ((maxY - minY) * i) / 4;
+    add("path", { d: "M64 " + y(b) + "H527", stroke: "var(--line)" });
+    label(54, y(b) + 4, fmt(b), "end");
+    label(x(a), 153, fmt(a));
+  }
+  label(64, 15, axisText(p.y), "start");
+  label(300, 174, axisText(p.x));
+  const d = p.points
+    .map(([u, v], i) => (i ? "L" : "M") + x(u) + " " + y(v))
+    .join("");
+  if (p.area)
+    add("path", {
+      d: d + "L527 " + y(0) + "H64Z",
+      fill: "var(--brand)",
+      opacity: 0.13,
+    });
+  add("path", {
+    d: "M64 " + y(0) + "H527 M64 28V137",
+    stroke: "currentColor",
+    opacity: 0.6,
+    fill: "none",
+  });
+  add("path", {
+    d,
+    stroke: "var(--brand)",
+    "stroke-width": 2.7,
+    "stroke-linejoin": "round",
+    fill: "none",
+  });
+  for (const [u, v] of [p.points[0], p.points.at(-1)])
+    add("circle", { cx: x(u), cy: y(v), r: 4, fill: "var(--brand)" });
+  if (p.compare) {
+    const other = p.compare.points
+      .map(([u, v], i) => (i ? "L" : "M") + x(u) + " " + y(v))
+      .join("");
+    add("path", {
+      d: other,
+      stroke: "#d88930",
+      "stroke-width": 2.4,
+      "stroke-dasharray": "6 4",
+      fill: "none",
+    });
+    label(
+      530,
+      15,
+      "━━ " + (p.name || "1") + "    ┄┄ " + (p.compare.name || "2"),
+      "end",
+    );
+  }
+  return svg;
+}
+function raw(b) {
+  return doc.captions
+    .filter((c) => c.block === b.id)
+    .map((c) => c.text)
+    .join(" ");
+}
+function paintNotes(b) {
+  const side = $("side-" + b.id);
+  if (!side) return;
+  side.replaceChildren();
+  for (const n of doc.notes.filter((n) => n.block === b.id)) {
+    const btn = action(
+      n.draft || n.messages[0]?.question || "编辑中…",
+      (e) => {
+        e.stopPropagation();
+        edit(b, n);
+      },
+      "note",
+    );
+    if (n.messages.length)
+      btn.append(mk("span", "source", n.messages.length + " 次追问　›"));
+    side.append(btn);
+  }
+  const add = action(
+    "写旁注",
+    (e) => {
+      e.stopPropagation();
+      edit(b);
+    },
+    "add",
+  );
+  add.prepend(icon("plus"));
+  side.append(add);
+  side.onclick = () => edit(b);
+}
+function correct(b) {
+  const panel = dialog("校正课堂笔记");
+  panel.append(mk("blockquote", "", raw(b)));
+  const field = (name, initial, rows) => {
+    const label = mk("label", "field", name);
+    const input = mk("textarea");
+    input.rows = rows;
+    input.value = initial;
+    input.spellcheck = false;
+    label.append(input);
+    panel.append(label);
+    return input;
+  };
+  const points = field(
+    "要点 · 每行一条，行内公式用 $ 包围",
+    b.points.join("\n"),
+    5,
+  );
+  const formula = field("独立公式 · LaTeX", b.formula || "", 2);
+  const preview = mk("div", "formula-preview");
+  formula.oninput = () =>
+    preview.replaceChildren(
+      ...(formula.value.trim() ? [math(formula.value.trim(), true)] : []),
+    );
+  formula.oninput();
+  const bar = mk("div", "row");
+  bar.append(
+    mk("div", "grow"),
+    action("取消", close),
+    action(
+      "保存校正",
+      () => {
+        const lines = points.value
+          .split("\n")
+          .map((t) => t.trim())
+          .filter(Boolean);
+        if (!lines.length) return toast("请至少保留一条要点。");
+        const changed =
+          formula.value.trim() !== (b.formula || "") ||
+          lines.join("\n") !== b.points.join("\n");
+        if (changed) {
+          b.points = lines;
+          b.formula = formula.value.trim();
+          b.edited = true;
+          b.revision = (b.revision || 0) + 1;
+          // Never retain a plot based on a discarded equation.
+          if (b.graph) {
+            delete b.plot;
+            delete b.graph;
+            delete b.plotError;
+          }
+          paint(b);
+          save();
+        }
+        close();
+      },
+      "primary",
+    ),
+  );
+  panel.append(preview, bar);
+}
+function requestChart(b) {
+  b.graph =
+    "Draw the most informative stated relation. Where only a symbolic relation is available, use normalized axes and identify the illustration in the title. Never imply sample coordinates are measurements.";
+  b.plotError = false;
+  paint(b);
+  save();
+  queuePlot(b);
+}
+function paint(b) {
+  let row = $("row-" + b.id);
+  const box = $("scroll"),
+    offset = row?.offsetHeight || 0,
+    top = row?.getBoundingClientRect().top;
+  if (!row) {
+    row = mk("article", "grid block");
+    row.id = "row-" + b.id;
+    $("outline").append(row);
+  }
+  const body = mk("div"),
+    side = mk("div"),
+    head = mk("div", "row");
+  side.id = "side-" + b.id;
+  const i = doc.blocks.indexOf(b);
+  head.append(
+    mk("span", "num", String(i + 1).padStart(2, "0")),
+    rich(mk("h3"), b.title || "课堂原话"),
+  );
+  const time = action(Core.time(b.start), () => jump(b), "time");
+  time.title = "定位到原话";
+  if (b.points) {
+    if (!b.graph && b.formula && account.provider !== "local")
+      head.append(action("绘图", () => requestChart(b), "small"));
+    head.append(
+      action(b.edited ? "已校正" : "校正", () => correct(b), "small"),
+    );
+  }
+  head.append(time);
+  body.append(head);
+  for (const text of b.points || [raw(b)]) {
+    const p = mk("p", "point");
+    p.append(rich(mk("span"), text, b));
+    body.append(p);
+  }
+  if (b.formula) body.append(math(b.formula, true));
+  if (!b.points && account.provider !== "local") {
+    if (b.error)
+      body.append(
+        action(
+          "整理失败 · 重试",
+          () => {
+            pausedAI = false;
+            queueBlock(b);
+          },
+          "small danger",
+        ),
+      );
+    else
+      body.append(mk("span", "hint", mode && b.open ? "正在听…" : "等待整理"));
+  }
+  if (b.graph) {
+    const fig = mk("div", "figure");
+    if (b.plot) {
+      fig.append(rich(mk("b"), b.plot.title), chart(b.plot));
+    } else if (b.plotError)
+      fig.append(
+        action(
+          "图暂未生成 · 重试",
+          () => {
+            b.plotError = false;
+            paint(b);
+            queuePlot(b);
+          },
+          "outline",
+        ),
+      );
+    else fig.append(mk("div", "loader"), mk("span", "", "正在画图…"));
+    body.append(fig);
+  }
+  row.replaceChildren(body, side);
+  paintNotes(b);
+  if (offset && top + offset <= box.getBoundingClientRect().top)
+    box.scrollTop += row.offsetHeight - offset;
+  else if (mode && follow) latest();
+}
+function newLine(c, index) {
+  const row = mk("div", "caption");
+  row.id = "line-" + index;
+  const stamp = action(Core.time(c.start), () => play(c.start), "time");
+  stamp.disabled = isDemo() || !!doc.textOnly;
+  stamp.title = isDemo() || doc.textOnly ? "仅字幕，无录音" : "回听这句话";
+  const label = action(
+    c.text,
+    () =>
+      jump(
+        doc.blocks.find((b) => b.id === c.block),
+        index,
+      ),
+    "words",
+  );
+  row.append(stamp, label);
+  $("lines").append(row);
+}
+function latest() {
+  if (follow) $("scroll").scrollTop = $("scroll").scrollHeight;
+}
+function latestCaption() {
+  if (captionFollow) $("lines").scrollTop = $("lines").scrollHeight;
+}
+function setFollow(outline, captions) {
+  follow = outline;
+  captionFollow = captions;
+  $("follow").hidden = follow || !mode;
+  $("return").hidden = follow && captionFollow;
+  $("return").textContent = mode ? "↓ 回到实时" : "↓ 回到末尾";
+}
+function jump(b, index) {
+  if (!b) return;
+  selection = doc.captions[index];
+  setFollow(false, false);
+  $("lines").hidden = false;
+  $("fold").replaceChildren(icon("down"));
+  document.querySelector(".block.active")?.classList.remove("active");
+  const row = $("row-" + b.id);
+  row.classList.add("active");
+  $("scroll").scrollTop = row.offsetTop - 3;
+  const ix = index ?? doc.captions.findIndex((c) => c.block === b.id);
+  highlight(ix, true);
+}
+function highlight(ix, scroll) {
+  document.querySelector(".caption.current")?.classList.remove("current");
+  const row = $("line-" + ix);
+  if (!row) return;
+  row.classList.add("current");
+  if (scroll) row.scrollIntoView({ block: "nearest" });
+}
+async function play(time) {
+  if (isDemo()) return;
+  await mac("play", { id: doc.id, time });
+  playing = true;
+  playIndex = -1;
+  $("pause").hidden = false;
+}
+function pause() {
+  playing = false;
+  $("pause").hidden = true;
+  return mac("pause");
+}
+$("pause").onclick = pause;
+$("return").onclick = $("follow").onclick = () => {
+  selection = null;
+  setFollow(true, true);
+  latest();
+  latestCaption();
+  document.querySelector(".block.active")?.classList.remove("active");
+};
+for (const id of ["lines", "scroll"]) {
+  const box = $(id);
+  box.addEventListener(
+    "wheel",
+    (e) => {
+      if (e.deltaY < 0)
+        setFollow(
+          id === "scroll" ? false : follow,
+          id === "lines" ? false : captionFollow,
+        );
+    },
+    { passive: true },
+  );
+  box.addEventListener("pointerdown", (e) => {
+    if (e.offsetX >= box.clientWidth - 12)
+      setFollow(
+        id === "scroll" ? false : follow,
+        id === "lines" ? false : captionFollow,
+      );
+  });
+}
+$("scroll").onscroll = () => ($("sticker").hidden = true);
+$("fold").onclick = () => {
+  const el = $("lines");
+  el.hidden = !el.hidden;
+  $("fold").replaceChildren(icon(el.hidden ? "up" : "down"));
+  if (!el.hidden) latestCaption();
+};
+function refresh() {
+  $("title").value = doc.title;
+  $("stamp").textContent =
+    new Date(doc.date).toLocaleDateString("zh-CN", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+    }) +
+    "　/　" +
+    languages[doc.language];
+  $("badge").textContent = isDemo()
+    ? "示例笔记"
+    : mode
+      ? working || "正在准备…"
+      : doc.captions.length + " 句字幕" + (doc.textOnly ? " · 无音频" : "");
+  $("slides").querySelector("span").textContent =
+    doc.slides?.name || "添加课件";
+  $("provider").textContent =
+    account.provider === "sub"
+      ? "OpenAI 订阅 · " + account.model.replace("gpt-", "")
+      : providers[account.provider][0];
+  $("import").disabled = $("library").disabled = !!mode;
+  $("record").disabled = !!mode && doc.textOnly;
+  $("record").replaceChildren(
+    icon(mode ? "stop" : "mic"),
+    mode ? (mode === "record" ? "停止录音" : "停止转写") : "开始录音",
+  );
+  $("record").classList.toggle("recording", !!mode);
+  $("pending").hidden = !mode;
+  $("duration").textContent = Core.time(doc.duration);
+  $("partial").textContent = partial;
+  status();
+}
+function status() {
+  const pending = doc.blocks.filter((b) => !b.points).length;
+  $("progress").textContent =
+    account.provider === "local"
+      ? "本机转写"
+      : pumping
+        ? "整理中 · 剩余 " + pending + " 段"
+        : pausedAI
+          ? "已暂停整理"
+          : doc.blocks.length + " 个段落";
+  $("suspend").hidden = !pumping || pausedAI || pending < 2;
+  $("retry").hidden = !(
+    pending &&
+    account.provider !== "local" &&
+    !pumping &&
+    (!mode || pausedAI)
+  );
+}
+function display(note) {
+  generation++;
+  clearTimeout(batchTimer);
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  doc = note;
+  selection = null;
+  remaining = [];
+  plots = [];
+  pumping = false;
+  plotBusy = false;
+  partial = "";
+  pausedAI = false;
+  editor = null;
+  $("editor").hidden = true;
+  $("sticker").hidden = true;
+  $("saved").textContent = isDemo() ? "示例中的修改仅本次有效" : "已保存到本机";
+  $("outline").replaceChildren();
+  $("lines").replaceChildren();
+  setFollow(true, true);
+  for (const b of doc.blocks) {
+    b.open = false;
+    if (b.graph && !b.plot) b.plotError = true;
+    paint(b);
+  }
+  doc.captions.forEach(newLine);
+  if (!doc.captions.length && !mode)
+    $("outline").append(
+      mk("div", "empty", doc.failure || "暂无字幕。可录音或导入课堂录音。"),
+    );
+  $("scroll").scrollTop = 0;
+  $("lines").scrollTop = 0;
+  refresh();
+}
+$("title").oninput = () => {
+  doc.title = $("title").value;
+  save();
+};
+$("title").onkeydown = (e) => {
+  if (e.key === "Enter") e.target.blur();
+};
+function edit(b, n) {
+  if (editor) endEdit();
+  const selected = b && selection?.block === b.id ? selection : null;
+  const at = selected?.start ?? b?.start ?? doc.captions.at(-1)?.end ?? 0;
+  editor = n || {
+    id: uid(),
+    block: b?.id || null,
+    at,
+    quote:
+      selected?.text ||
+      (b ? raw(b) : partial || doc.captions.at(-1)?.text) ||
+      "",
+    draft: "",
+    messages: [],
+  };
+  $("editor").hidden = false;
+  $("quote").textContent = editor.quote.slice(0, 240) || "正在讲";
+  $("editorTitle").textContent = "旁注　" + Core.time(editor.at);
+  $("draft").value = editor.draft;
+  drawThread();
+  $("draft").focus({ preventScroll: true });
+}
+function drawThread() {
+  $("thread").replaceChildren();
+  for (const message of editor.messages) {
+    const wrap = mk("div", "message");
+    wrap.append(
+      mk("div", "mine", message.question),
+      rich(mk("p"), message.answer || "正在思考…"),
+    );
+    if (message.answer) wrap.append(mk("span", "source", message.source));
+    $("thread").append(wrap);
+  }
+  $("thread").scrollTop = $("thread").scrollHeight;
+  $("draft").placeholder = editor.messages.length
+    ? "继续追问…"
+    : "写下想法或问题…";
+  $("ask").disabled = !!editor.messages.find((m) => !m.answer);
+  $("ask").textContent = editor.messages.length ? "追问" : "问 AI";
+  $("draftHint").textContent = editor.messages.length
+    ? "⌘ ↵ 追问"
+    : "只记录，不会自动提问";
+}
+function attach(n) {
+  if (!doc.notes.includes(n)) doc.notes.push(n);
+  if (!n.block && doc.blocks.length && !mode)
+    n.block = Core.nearest(doc.blocks, n.at).id;
+  save();
+}
+function endEdit() {
+  if (!editor) return;
+  const n = editor;
+  if (n.draft.trim() || n.messages.length) attach(n);
+  else doc.notes = doc.notes.filter((x) => x !== n);
+  editor = null;
+  $("editor").hidden = true;
+  const b = doc.blocks.find((b) => b.id === n.block);
+  if (b) paintNotes(b);
+  save();
+}
+$("draft").oninput = () => {
+  editor.draft = $("draft").value;
+  attach(editor);
+};
+$("draft").onkeydown = (e) => {
+  if (e.key === "Enter" && e.metaKey && !e.isComposing) $("ask").click();
+};
+$("closeEdit").onclick = $("keep").onclick = endEdit;
+$("early").onclick = () => edit();
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !$("dialog").open) {
+    if (!$("sticker").hidden) $("sticker").hidden = true;
+    else endEdit();
+  }
+});
+async function infer(kind, data, lecture = doc) {
+  const text = await mac("ask", {
+    kind,
+    language: lecture.language,
+    payload: JSON.stringify(data),
+  });
+  return Core.readJSON(text);
+}
+$("ask").onclick = async () => {
+  const n = editor,
+    question = n.draft.trim(),
+    lecture = doc;
+  if (!question) return $("draft").focus();
+  if (account.provider === "local")
+    return toast("仅本机转写模式下不调用 AI，请先选择服务。");
+  const b = doc.blocks.find((b) => b.id === n.block) || doc.blocks.at(-1);
+  const i = doc.blocks.indexOf(b);
+  const context = doc.blocks
+    .slice(Math.max(i - 1, 0), i + 2)
+    .map(raw)
+    .join(" ")
+    .slice(0, 3100);
+  const payload = {
+    question,
+    quote: n.quote,
+    relatedFormula: b?.formula || "",
+    transcript: context,
+    history: n.messages.slice(-4),
+    slides: Core.relevant(doc.slides?.pages || [], question + " " + n.quote),
+  };
+  const msg = { question, answer: "", source: "" };
+  n.messages.push(msg);
+  n.draft = "";
+  $("draft").value = "";
+  attach(n);
+  drawThread();
+  try {
+    const reply = await infer("answer", payload);
+    if (!reply.answer || typeof reply.answer !== "string")
+      throw Error("没有收到回答");
+    msg.answer = reply.answer;
+    msg.source =
+      reply.source === "lecture"
+        ? "课堂原话 · " + Core.time(n.at)
+        : reply.source === "slides" && payload.slides
+          ? "课件参考"
+          : "AI 补充";
+  } catch (e) {
+    msg.answer = "未完成回答。" + e.message;
+    msg.source = "可重新提问";
+  }
+  if (doc !== lecture) {
+    await mac("save", { id: lecture.id, document: lecture });
+    return;
+  }
+  if (editor === n) drawThread();
+  if (b) paintNotes(b);
+  save();
+};
+// A pending annotation belongs to the words heard when the editor was opened.
+function bindEarly(c, b, force = false) {
+  const notes = new Set([...doc.notes, ...(editor ? [editor] : [])]);
+  for (const n of notes)
+    if (!n.block && (force || n.at < c.end)) {
+      n.block = b.id;
+      n.quote = c.text;
+      n.at = c.start;
+      if (editor === n) {
+        $("quote").textContent = n.quote.slice(0, 240);
+        $("editorTitle").textContent = "旁注　" + Core.time(n.at);
+      }
+    }
+}
+function seal(b) {
+  if (!b || !b.open) return;
+  clearTimeout(batchTimer);
+  b.open = false;
+  if (account.provider !== "local" && !pausedAI) queueBlock(b);
+}
+function append(c) {
+  let b = doc.blocks.at(-1);
+  if (!b?.open) {
+    b = { id: uid(), start: c.start, open: true };
+    doc.blocks.push(b);
+    if (mode === "record")
+      batchTimer = setTimeout(
+        () => seal(b),
+        doc.blocks.length === 1 ? 3500 : remaining.length ? 19200 : 12000,
+      );
+  }
+  const line = { start: c.start, end: c.end, text: c.text, block: b.id };
+  doc.captions.push(line);
+  bindEarly(line, b);
+  $("provisional")?.remove();
+  newLine(line, doc.captions.length - 1);
+  latestCaption();
+  partial = "";
+  $("partial").textContent = "";
+  doc.duration = Math.max(doc.duration, c.end);
+  const size = raw(b).length;
+  if (
+    c.end - b.start >=
+      (mode === "import"
+        ? 108
+        : doc.blocks.length === 1
+          ? 5
+          : remaining.length
+            ? 24
+            : 15) ||
+    size >= (mode === "import" ? 1730 : remaining.length ? 420 : 265)
+  )
+    seal(b);
+  paint(b);
+  save();
+  status();
+  $("duration").textContent =
+    (mode === "import" ? Core.time(c.end) + " / " : "") +
+    Core.time(doc.duration);
+}
+function queueBlock(b) {
+  b.error = false;
+  if (!remaining.includes(b) && !b.points) remaining.push(b);
+  pump();
+}
+async function pump() {
+  if (pumping || pausedAI || account.provider === "local") return;
+  pumping = true;
+  const g = generation;
+  while (g === generation && remaining.length && !pausedAI) {
+    const b = remaining.shift(),
+      i = doc.blocks.indexOf(b);
+    const transcript = raw(b);
+    status();
+    try {
+      const answer = await infer("outline", {
+        transcript,
+        previous: i > 0 ? raw(doc.blocks[i - 1]).slice(-450) : "",
+        previousTitle: doc.blocks[i - 1]?.title || "",
+        previousFormula: doc.blocks[i - 1]?.formula || "",
+        slides: Core.relevant(doc.slides?.pages || [], transcript),
+      });
+      if (g !== generation) return;
+      Object.assign(b, Core.outline(answer));
+      b.error = false;
+      paint(b);
+      save();
+      if (b.graph) queuePlot(b);
+    } catch (e) {
+      if (g !== generation) return;
+      pausedAI = true;
+      b.error = true;
+      paint(b);
+      toast(e);
+    }
+  }
+  if (g === generation) {
+    pumping = false;
+    status();
+    save();
+  }
+}
+function queuePlot(b) {
+  if (!plots.includes(b)) plots.push(b);
+  pumpPlots();
+}
+async function pumpPlots() {
+  if (plotBusy) return;
+  plotBusy = true;
+  const g = generation;
+  while (plots.length && g === generation) {
+    const b = plots.shift(),
+      graph = b.graph,
+      revision = b.revision;
+    if (!graph) continue;
+    try {
+      const value = await infer("graph", {
+        graph,
+        formula: b.formula,
+        points: b.points,
+      });
+      if (g !== generation) return;
+      if (b.graph !== graph || revision !== b.revision) continue;
+      b.plot = Core.plot(value);
+    } catch {
+      if (g !== generation) return;
+      if (b.graph !== graph || revision !== b.revision) continue;
+      b.plotError = true;
+    }
+    paint(b);
+    save();
+  }
+  if (g === generation) plotBusy = false;
+}
+$("suspend").onclick = () => {
+  pausedAI = true;
+  remaining = [];
+  status();
+  toast("本段完成后暂停，已整理的内容会保留。");
+};
+$("retry").onclick = () => {
+  remaining = doc.blocks.filter((b) => !b.open && !b.points);
+  pausedAI = false;
+  pump();
+};
+function fromMac(event, d) {
+  if (event === "action") {
+    if (!$("dialog").open) $(d).click();
+    return;
+  }
+  if (!doc || d.id !== doc.id) return;
+  if (event === "caption") {
+    if (d.final) append(d);
+    else {
+      partial = d.text;
+      $("partial").textContent = partial;
+      let span = $("provisional");
+      if (!span) {
+        span = mk("div", "caption");
+        span.id = "provisional";
+        $("lines").append(span);
+      }
+      span.replaceChildren(
+        mk("span", "time", Core.time(d.start)),
+        mk("div", "words", partial),
+      );
+      latestCaption();
+    }
+  }
+  if (event === "status") {
+    working = d.state;
+    doc.duration = d.duration;
+    refresh();
+    if (d.state === "正在录音") started = Date.now();
+  }
+  if (event === "position") {
+    const i = doc.captions.findLastIndex((c) => c.start <= d.time);
+    if (i !== playIndex && i >= 0) {
+      highlight(i, captionFollow);
+      playIndex = i;
+    }
+    $("duration").textContent =
+      Core.time(d.time) + " / " + Core.time(doc.duration);
+    if (!d.playing) pause();
+  }
+  if (event === "done") {
+    $("provisional")?.remove();
+    mode = "";
+    started = 0;
+    working = "";
+    partial = "";
+    const last = doc.blocks.at(-1);
+    if (last) {
+      bindEarly(doc.captions.at(-1), last, true);
+      seal(last);
+      paintNotes(last);
+    }
+    if (d.error) {
+      doc.failure = d.error;
+      toast(d.error);
+    }
+    if (!last)
+      $("outline").append(
+        mk(
+          "div",
+          "empty",
+          d.error || "未识别到语音。请检查录音、麦克风和语言。",
+        ),
+      );
+    refresh();
+    persist();
+  }
+}
+window.fromMac = fromMac;
+setInterval(() => {
+  if (started && !playing)
+    $("duration").textContent = Core.time((Date.now() - started) / 1000);
+}, 500);
+async function readyToLeave() {
+  if (mode) {
+    toast("请先停止当前录音或转写。");
+    return false;
+  }
+  if (
+    pumping ||
+    plotBusy ||
+    doc.notes.some((n) => n.messages.some((m) => !m.answer))
+  ) {
+    toast("正在整理或回答，请稍候。");
+    return false;
+  }
+  endEdit();
+  await persist();
+  await pause();
+  return true;
+}
+let upcomingSlides = null;
+async function startNew(type) {
+  if (!(await readyToLeave())) return;
+  const result = await mac("new", { mode: type });
+  if (!result) return;
+  const cues =
+    result.subtitles !== undefined ? Core.subtitles(result.subtitles) : null;
+  mode = type;
+  working = "正在准备…";
+  started = 0;
+  display({
+    id: result.id,
+    title:
+      result.name || "课堂笔记 · " + new Date().toLocaleDateString("zh-CN"),
+    date: Date.now(),
+    duration: cues?.at(-1).end || 0,
+    textOnly: !!cues,
+    language: account.language,
+    slides: upcomingSlides,
+    captions: [],
+    blocks: [],
+    notes: [],
+  });
+  upcomingSlides = null;
+  try {
+    await persist();
+    if (cues) {
+      working = "正在导入字幕";
+      refresh();
+      for (let i = 0; i < cues.length; i++) {
+        append(cues[i]);
+        if (i % 32 === 31) await new Promise((r) => setTimeout(r, 0));
+      }
+      fromMac("done", { id: doc.id, error: "" });
+      return;
+    }
+    await mac("start", {
+      id: doc.id,
+      mode,
+      language: doc.language === "zh-zh" ? "zh-CN" : "en-US",
+    });
+  } catch (e) {
+    mode = "";
+    refresh();
+    toast(e);
+  }
+}
+function begin(type) {
+  if (mode) {
+    if (type === "record" && !doc.textOnly) {
+      working = "正在停止…";
+      refresh();
+      mac("stop");
+    }
+    return;
+  }
+  const panel = dialog(
+    type === "record" ? "开始课堂录音" : "导入录音、视频或字幕",
+  );
+  panel.append(
+    mk(
+      "p",
+      "",
+      "本机识别" +
+        (account.language === "zh-zh" ? "中文" : "英文") +
+        "语音，" +
+        (account.provider === "local"
+          ? "仅保存原话和旁注。"
+          : (account.language === "en-en" ? "英文" : "中文") +
+            "大纲由 " +
+            providers[account.provider][0] +
+            " 生成。"),
+    ),
+  );
+  panel.append(
+    mk(
+      "p",
+      "hint",
+      "音频和笔记保存在本机。" +
+        (account.provider === "local"
+          ? ""
+          : "转写文本、相关课件摘录和你主动提交的问题会发送给所选模型，可能消耗订阅额度或 API 费用。") +
+        "请确认你有权录音和处理这些内容。",
+    ),
+  );
+  if (type === "import")
+    panel.append(
+      mk(
+        "p",
+        "hint",
+        "支持音频、视频和 UTF-8 的 VTT / SRT 字幕文件。仅导入字幕时无法回听。",
+      ),
+    );
+  const slide = action(
+    upcomingSlides?.name || "附加 PDF 课件（可选）",
+    async () => {
+      if (upcomingSlides) {
+        upcomingSlides = null;
+        slide.textContent = "附加 PDF 课件（可选）";
+        return;
+      }
+      const pdf = await mac("slides");
+      if (pdf) {
+        upcomingSlides = pdf;
+        slide.textContent = "移除 · " + pdf.name;
+      }
+    },
+    "outline wide",
+  );
+  panel.append(slide);
+  const bar = mk("div", "row");
+  bar.append(
+    action("设置 · " + languages[account.language], settings),
+    mk("div", "grow"),
+    action("取消", close),
+    action(
+      type === "record" ? "开始录音" : "选择文件…",
+      () => {
+        close();
+        startNew(type);
+      },
+      "primary",
+    ),
+  );
+  panel.append(bar);
+}
+$("record").onclick = () => begin("record");
+$("import").onclick = () => begin("import");
+$("slides").onclick = async () => {
+  if (isDemo()) {
+    upcomingSlides = await mac("slides");
+    if (upcomingSlides) toast("将附加到下一堂课 · " + upcomingSlides.name);
+    return;
+  }
+  const pdf = await mac("slides");
+  if (pdf) {
+    doc.slides = pdf;
+    save();
+    refresh();
+    toast("课件将用于后续要点和追问。");
+  }
+};
+function settings() {
+  const panel = dialog("设置");
+  panel.innerHTML =
+    '<label class="field">授课语言 → 笔记语言<select id="lang"></select></label><label class="field">AI 服务<select id="service"></select></label><label class="field">模型<input id="model" autocomplete="off"></label><label class="field">Base URL<input id="endpoint" autocomplete="off" spellcheck="false"></label><label class="field">API Key<input type="password" id="key" placeholder="留空沿用当前地址的钥匙串密钥" autocomplete="off"></label><label id="removeRow"><input type="checkbox" id="remove"> 移除此地址保存的密钥</label><p id="explain" class="hint"></p><div class="row"><button id="test" class="outline">测试已保存的连接</button><div class="grow"></div><button id="apply" class="primary">保存设置</button></div>';
+  for (const [value, label] of Object.entries(languages))
+    $("lang").add(new Option(label, value));
+  for (const [value, [label]] of Object.entries(providers))
+    $("service").add(new Option(label, value));
+  $("lang").value = account.language;
+  $("service").value = account.provider;
+  function update() {
+    const id = $("service").value,
+      sub = id === "sub",
+      local = id === "local",
+      api = !sub && !local;
+    const same = id === account.provider;
+    $("model").value = same ? account.model : providers[id][1];
+    $("endpoint").value = same ? account.endpoint : providers[id][2];
+    $("key").value = "";
+    $("remove").checked = false;
+    $("model").parentElement.hidden = local;
+    $("endpoint").parentElement.hidden = !api;
+    $("endpoint").readOnly = id !== "custom";
+    $("key").parentElement.hidden = !api;
+    $("removeRow").hidden = !api;
+    $("explain").textContent = sub
+      ? canSub
+        ? "已找到 Codex CLI。使用 ChatGPT 订阅登录，默认 GPT-6.2-Sol · low。"
+        : "请安装 Codex CLI，用 ChatGPT 登录后重新启动应用。"
+      : local
+        ? "只做本机转写和旁注，不发送文字。"
+        : "密钥存入 Mac 钥匙串。自定义地址使用 OpenAI 兼容的 /chat/completions 接口。";
+  }
+  $("service").onchange = update;
+  update();
+  $("apply").onclick = async () => {
+    const config = {
+      provider: $("service").value,
+      model: $("model").value.trim(),
+      endpoint: $("endpoint").value.trim().replace(/\/+$/, ""),
+      language: $("lang").value,
+    };
+    if (mode || pumping || plotBusy) {
+      toast("请先结束当前录音和整理。");
+      return;
+    }
+    await mac("settings", {
+      account: config,
+      key: $("key").value.trim(),
+      remove: $("remove").checked,
+    });
+    account = config;
+    close();
+    refresh();
+    toast("已保存。语言将用于下一堂课。");
+  };
+  $("test").onclick = async (e) => {
+    const button = e.target;
+    button.disabled = true;
+    button.textContent = "测试中…";
+    try {
+      const response = await infer("test", {});
+      toast(response.ok ? "连接成功 · " + account.model : "未通过连接测试");
+    } finally {
+      button.disabled = false;
+      button.textContent = "测试已保存的连接";
+    }
+  };
+}
+$("settings").onclick = $("provider").onclick = settings;
+$("library").onclick = async () => {
+  const data = await mac("list"),
+    panel = dialog("笔记库");
+  for (const entry of data) {
+    const row = mk("div", "row");
+    const btn = action(
+      entry.title || "未命名课堂",
+      async () => {
+        close();
+        if (!(await readyToLeave())) return;
+        display(await mac("load", { id: entry.id }));
+      },
+      "wide",
+    );
+    btn.append(
+      mk(
+        "span",
+        "",
+        new Date(entry.updated * 1000).toLocaleString("zh-CN") +
+          " · " +
+          entry.count +
+          " 个段落",
+      ),
+    );
+    row.append(
+      btn,
+      action(
+        "移除",
+        async () => {
+          if (
+            pumping ||
+            plotBusy ||
+            editor ||
+            mode ||
+            doc.notes.some((n) => n.messages.some((m) => !m.answer))
+          )
+            return toast("请先完成当前编辑。");
+          if (await mac("delete", { id: entry.id })) {
+            row.remove();
+            if (entry.id === doc.id) display(sample());
+          }
+        },
+        "small danger",
+      ),
+    );
+    panel.append(row);
+  }
+  if (!data.length)
+    panel.append(
+      mk("p", "hint", "开始录音或导入文件后，笔记会自动保存在这里。"),
+    );
+  panel.append(
+    action(
+      "查看示例笔记",
+      async () => {
+        close();
+        if (await readyToLeave()) display(sample());
+      },
+      "outline",
+    ),
+  );
+};
+$("allnotes").onclick = () => {
+  const panel = dialog("我的旁注");
+  if (!doc.notes.length)
+    panel.append(mk("p", "hint", "点任一段右侧空白就能写下想法。"));
+  for (const n of doc.notes) {
+    panel.append(
+      action(
+        Core.time(n.at) +
+          "　" +
+          (n.draft || n.messages[0]?.question || "编辑中"),
+        () => {
+          close();
+          const b = doc.blocks.find((b) => b.id === n.block);
+          if (b) jump(b);
+          edit(b, n);
+        },
+        "wide",
+      ),
+    );
+  }
+};
+$("export").onclick = () => {
+  const md = ["# " + doc.title, ""];
+  for (const b of doc.blocks) {
+    md.push(
+      "## " + Core.time(b.start) + " " + (b.title || "课堂原话"),
+      "",
+      ...(b.points || [raw(b)]).map((p) => "- " + p),
+      "",
+    );
+    if (b.formula) md.push("$$", b.formula, "$$", "");
+    if (b.plot)
+      md.push(
+        "**" + b.plot.title + "**",
+        "",
+        b.plot.x + " | " + b.plot.y,
+        "---|---",
+        ...b.plot.points.map((p) => p.join(" | ")),
+        "",
+      );
+    if (b.plot?.compare)
+      md.push(
+        "**" + b.plot.compare.name + "**",
+        "",
+        b.plot.x + " | " + b.plot.y,
+        "---|---",
+        ...b.plot.compare.points.map((p) => p.join(" | ")),
+        "",
+      );
+    for (const t of b.terms || [])
+      if (t.pinned) md.push("> " + t.word + " · " + t.definition, "");
+    for (const n of doc.notes.filter((n) => n.block === b.id)) {
+      for (const m of n.messages)
+        md.push(
+          "> 我　" + m.question,
+          "",
+          "> " + m.source + "　" + m.answer,
+          "",
+        );
+      if (n.draft) md.push("> " + n.draft, "");
+    }
+  }
+  md.push(
+    "## 课堂字幕",
+    "",
+    ...doc.captions.map((c) => Core.time(c.start) + "　" + c.text + "\n"),
+  );
+  return mac("export", { title: doc.title, text: md.join("\n") });
+};
+async function init() {
+  const info = await mac("boot");
+  account = info.account;
+  canSub = info.codex;
+  let last = info.library[0];
+  if (last) {
+    try {
+      const note = await mac("load", { id: last.id });
+      for (const n of note.notes)
+        for (const m of n.messages)
+          if (!m.answer) m.answer = "上次回答中断，请重新提问。";
+      display(note);
+      return;
+    } catch (e) {
+      toast(e);
+    }
+  }
+  display(sample());
+}
+new ResizeObserver(() => {
+  document.querySelector(".columnheads").style.paddingRight =
+    $("scroll").offsetWidth - $("scroll").clientWidth + "px";
+}).observe($("scroll"));
+init();

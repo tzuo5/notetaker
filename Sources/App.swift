@@ -1,0 +1,254 @@
+import AppKit
+import UniformTypeIdentifiers
+import WebKit
+
+@main
+@MainActor
+final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply,
+  WKNavigationDelegate, NSWindowDelegate
+{
+  private var window: NSWindow!
+  var web: WKWebView!
+  let library = Library()
+  let playback = Playback()
+  var speech: LectureSpeech?
+  var capturing: String?
+  private var closing = false
+
+  static func main() {
+    signal(SIGPIPE, SIG_IGN)
+    let app = NSApplication.shared
+    let delegate = App()
+    app.delegate = delegate
+    app.setActivationPolicy(.regular)
+    withExtendedLifetime(delegate) { app.run() }
+  }
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    setupMenu()
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "mac")
+    web = WKWebView(frame: .zero, configuration: config)
+    web.navigationDelegate = self
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1180, height: 800),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false
+    )
+    window.title = "Notetaker"
+    window.minSize = NSSize(width: 870, height: 610)
+    window.isReleasedWhenClosed = false
+    window.contentView = web
+    window.delegate = self
+    window.center()
+    window.setFrameAutosaveName("Workspace")
+    window.makeKeyAndOrderFront(nil)
+    let dir = Bundle.main.resourceURL!.appendingPathComponent("Web", isDirectory: true)
+    web.loadFileURL(dir.appendingPathComponent("index.html"), allowingReadAccessTo: dir)
+    NSApp.activate(ignoringOtherApps: true)
+    #if TESTING
+      runIntegration()
+    #endif
+  }
+
+  func setupMenu() {
+    let top = NSMenu()
+    func menu(_ name: String, _ actions: [(String, String, String)]) {
+      let child = NSMenu(title: name)
+      top.addItem(withTitle: name, action: nil, keyEquivalent: "").submenu = child
+      for (title, selector, key) in actions {
+        child.addItem(withTitle: title, action: NSSelectorFromString(selector), keyEquivalent: key)
+      }
+    }
+    menu(
+      "Notetaker",
+      [
+        ("关于 Notetaker", "orderFrontStandardAboutPanel:", ""), ("设置…", "preferences:", ","),
+        ("隐藏", "hide:", "h"), ("退出", "terminate:", "q"),
+      ])
+    menu(
+      "文件",
+      [
+        ("导入课堂录音…", "openAudio:", "o"), ("笔记库", "history:", "l"),
+        ("导出 Markdown…", "exportNote:", "e"), ("关闭窗口", "performClose:", "w"),
+      ])
+    menu(
+      "编辑",
+      [
+        ("撤销", "undo:", "z"), ("重做", "redo:", "Z"), ("剪切", "cut:", "x"), ("复制", "copy:", "c"),
+        ("粘贴", "paste:", "v"), ("全选", "selectAll:", "a"),
+      ])
+    menu("窗口", [("最小化", "performMiniaturize:", "m"), ("缩放", "performZoom:", "")])
+    NSApp.mainMenu = top
+  }
+  @objc func preferences(_ sender: Any?) { emit("action", "settings") }
+  @objc func openAudio(_ sender: Any?) { emit("action", "import") }
+  @objc func history(_ sender: Any?) { emit("action", "library") }
+  @objc func exportNote(_ sender: Any?) { emit("action", "export") }
+  func windowShouldClose(_ sender: NSWindow) -> Bool {
+    NSApp.terminate(nil)
+    return false
+  }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if closing { return .terminateLater }
+    if speech != nil {
+      let alert = NSAlert()
+      alert.messageText = "停止当前录音或转写并退出？"
+      alert.informativeText = "已完成的内容会保存在这台 Mac 上。"
+      alert.addButton(withTitle: "继续使用")
+      alert.addButton(withTitle: "停止并退出")
+      guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+      speech?.stop()
+    }
+    closing = true
+    Task {
+      for _ in 0..<50 where speech != nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+      web.callAsyncJavaScript("return await window.flush?.()", arguments: [:], in: nil, in: .page) {
+        _ in
+        NSApp.reply(toApplicationShouldTerminate: true)
+      }
+    }
+    return .terminateLater
+  }
+  func webView(
+    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    let index = Bundle.main.resourceURL!.appendingPathComponent("Web/index.html")
+    decisionHandler(
+      action.request.url?.standardizedFileURL == index.standardizedFileURL ? .allow : .cancel)
+  }
+  func emit(_ event: String, _ data: Any) {
+    web.callAsyncJavaScript(
+      "window.fromMac(event,data)", arguments: ["event": event, "data": data], in: nil, in: .page,
+      completionHandler: nil)
+  }
+  func userContentController(
+    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping (Any?, String?) -> Void
+  ) {
+    guard message.frameInfo.isMainFrame, let args = message.body as? Object,
+      let method = args["method"] as? String
+    else {
+      replyHandler(nil, "无效请求")
+      return
+    }
+    Task {
+      do {
+        let result = try await dispatch(method, args)
+        replyHandler(result, nil)
+      } catch { replyHandler(nil, error.localizedDescription) }
+    }
+  }
+  var selectedSource: URL?
+  func dispatch(_ method: String, _ params: Object) async throws -> Any {
+    let id = params["id"] as? String ?? ""
+    func str(_ key: String) -> String { params[key] as? String ?? "" }
+    switch method {
+    case "boot":
+      return [
+        "library": library.list(),
+        "account": try JSONSerialization.jsonObject(with: JSONEncoder().encode(Account.current)),
+        "codex": CodexText.executable != nil,
+      ] as Object
+    case "settings":
+      let account = try JSONDecoder().decode(
+        Account.self, from: JSONSerialization.data(withJSONObject: params["account"] ?? [:]))
+      try account.store(key: str("key"), remove: params["remove"] as? Bool ?? false)
+    case "ask":
+      var account = Account.current
+      if ["en-zh", "en-en", "zh-zh"].contains(str("language")) {
+        account.language = str("language")
+      }
+      return try await Inference.run(str("kind"), payload: str("payload"), account: account)
+    case "list": return library.list()
+    case "load": return try library.read(id)
+    case "save":
+      if let document = params["document"] as? Object { try library.save(id, document: document) }
+    case "delete":
+      guard capturing != id else { throw Problem("请先停止录音。") }
+      let alert = NSAlert()
+      alert.messageText = "把这份笔记和本机录音移到废纸篓？"
+      alert.addButton(withTitle: "取消")
+      alert.addButton(withTitle: "移到废纸篓")
+      if alert.runModal() == .alertSecondButtonReturn {
+        playback.stop()
+        try FileManager.default.trashItem(at: library.folder(id), resultingItemURL: nil)
+        return true
+      }
+      return false
+    case "slides":
+      guard let url = pickFile([.pdf]) else { return NSNull() }
+      return try await Task.detached { try slideText(url) }.value
+    case "export":
+      let panel = NSSavePanel()
+      panel.nameFieldStringValue = str("title").replacingOccurrences(of: "/", with: "-") + ".md"
+      if panel.runModal() == .OK, let url = panel.url {
+        try str("text").write(to: url, atomically: true, encoding: .utf8)
+      }
+    case "new":
+      guard speech == nil else { throw Problem("另一份笔记正在录音或转写。") }
+      selectedSource = nil
+      if str("mode") == "import" {
+        #if TESTING
+          selectedSource = ProcessInfo.processInfo.environment["NOTE_AUDIO"].map {
+            URL(fileURLWithPath: $0)
+          }
+        #endif
+        if selectedSource == nil {
+          selectedSource = pickFile([
+            .audio, .movie, UTType(filenameExtension: "vtt") ?? .plainText,
+            UTType(filenameExtension: "srt") ?? .plainText,
+          ])
+        }
+        if selectedSource == nil { return NSNull() }
+      }
+      var info = ["name": selectedSource?.deletingPathExtension().lastPathComponent ?? ""]
+      if let url = selectedSource, ["vtt", "srt"].contains(url.pathExtension.lowercased()) {
+        guard (try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 8_000_000 else {
+          throw Problem("字幕文件过大，单次最多导入 8 MB。")
+        }
+        info["subtitles"] = try String(contentsOf: url, encoding: .utf8)
+        selectedSource = nil
+      }
+      info["id"] = try library.make()
+      return info
+    case "start":
+      guard speech == nil else { throw Problem("正在转写") }
+      let folder = try library.folder(id)
+      let service = LectureSpeech()
+      let source = selectedSource
+      if str("mode") == "import" && source == nil { throw Problem("请重新选择录音") }
+      selectedSource = nil
+      speech = service
+      capturing = id
+      Task {
+        var message = ""
+        do {
+          try await service.run(
+            language: str("language"), source: source, folder: folder,
+            onState: { state, duration in
+              self.emit("status", ["id": id, "state": state, "duration": duration] as Object)
+            },
+            onText: { c in
+              self.emit(
+                "caption",
+                ["id": id, "start": c.start, "end": c.end, "text": c.text, "final": c.final]
+                  as Object)
+            })
+        } catch { message = error.localizedDescription }
+        speech = nil
+        capturing = nil
+        emit("done", ["id": id, "error": message])
+      }
+    case "stop": speech?.stop()
+    case "play":
+      try playback.play(url: library.audio(id), from: params["time"] as? Double ?? 0) {
+        time, active in
+        self.emit("position", ["id": id, "time": time, "playing": active] as Object)
+      }
+    case "pause": playback.stop()
+    default: throw Problem("无效操作")
+    }
+    return true
+  }
+}
