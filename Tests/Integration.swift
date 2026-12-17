@@ -2,6 +2,30 @@ import AppKit
 import Foundation
 import WebKit
 
+// DOM drag events alone don't exercise the optional AppKit completion callback.
+private final class TestDrag: NSObject, NSDraggingInfo {
+  var draggingSourceOperationMask: NSDragOperation = .move
+  let draggingPasteboard = NSPasteboard.withUniqueName()
+  let draggingSequenceNumber = 1
+  let draggingLocation = NSPoint.zero
+  let draggedImageLocation = NSPoint.zero
+  var draggedImage: NSImage? { nil }
+  weak var source: NSView?
+  var draggingSource: Any? { source }
+  var draggingDestinationWindow: NSWindow? { source?.window }
+  var draggingFormation: NSDraggingFormation = .none
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 1
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+  func resetSpringLoading() {}
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+  func enumerateDraggingItems(
+    options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+    searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+    using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+  ) {}
+}
+
 extension App {
   func runIntegration() {
     if ProcessInfo.processInfo.environment["NOTE_INTERACTIVE"] == "1",
@@ -116,10 +140,44 @@ extension App {
             $('newFolder').click(); $('folderName').value='物理学';$('panel').querySelector('.primary').click()
             """)
           try await check("document.querySelector('.folder-head').innerText.includes('物理学')")
+          // Drag into an empty folder, then out again. AppKit also notifies the view
+          // when a drag ends without an accepted drop.
+          let drag = TestDrag()
+          drag.source = web
+          defer { drag.draggingPasteboard.releaseGlobally() }
+          for destination in [0, 1] {
+            try await run(
+              """
+              (() => {
+                const dataTransfer = new DataTransfer();
+                const send = (el, type) => el.dispatchEvent(new DragEvent(type,
+                  { bubbles: true, cancelable: true, dataTransfer }));
+                const row = document.querySelector('.file-row');
+                const head = document.querySelectorAll('.folder-head')[\(destination)];
+                send(row, 'dragstart');
+                if (send(head, 'dragover')) throw Error('Folder rejected note');
+                send(head, 'drop');
+                send(row, 'dragend');
+              })()
+              """)
+            web.draggingEnded(drag)
+            try await check(
+              "document.querySelectorAll('.folder')[\(destination)].querySelector('.file-row [aria-current=page]')"
+            )
+            let shelf = library.shelf()
+            guard let folders = shelf["folders"] as? [Object],
+              let folderID = folders.first?["id"] as? String,
+              let locations = shelf["locations"] as? [String: String],
+              locations[identifier] == (destination == 0 ? folderID : nil)
+            else { throw Problem("Drag did not persist the note's folder") }
+          }
+          web.draggingEnded(drag)
+          print("NATIVE NOTE DRAG COMPLETION AND FOLDER PERSISTENCE OK")
           try await run(
             "document.querySelector('.file-row .more').click();$('destination').selectedIndex=1;$('panel').querySelector('.primary').click()"
           )
-          try await check("document.querySelector('.folder .file-row [aria-current=page]')")
+          try await check(
+            "document.querySelector('.folder:first-child .file-row [aria-current=page]')")
           try await run(
             """
               const active=Workspace.editing(doc.blocks[0]);
@@ -214,7 +272,7 @@ extension App {
           web.reload()
           await wait(1200)
           try await check(
-            "doc.id==='\(identifier)' && document.querySelector('.folder .file-row') && document.querySelector('.annotated') && document.querySelector('.ink-violet') && doc.blocks[0].terms[0].pinned"
+            "doc.id==='\(identifier)' && document.querySelector('.folder:first-child .file-row') && document.querySelector('.annotated') && document.querySelector('.ink-violet') && doc.blocks[0].terms[0].pinned"
           )
           try await run(
             """
@@ -243,6 +301,24 @@ extension App {
           guard abs(web.pageZoom - 1.1) < 0.001 else { throw Problem("Zoom failed") }
           try await check("$('scaleValue').textContent==='110%'")
           try await run("$('scaleValue').click();close()")
+          // A cancelled image drag must clear its highlight. A subsequent
+          // non-file completion must also be harmless.
+          do {
+            let oldTarget = web.imageTarget
+            web.imageTarget = (
+              identifier, CGRect(origin: web.pagePoint(.zero), size: .init(width: 20, height: 20))
+            )
+            drag.draggingSourceOperationMask = .copy
+            drag.draggingPasteboard.setString("file:///test.png", forType: .fileURL)
+            guard web.draggingEntered(drag) == .copy else { throw Problem("Image drag rejected") }
+            try await check("document.body.dataset.dragging === 'over'")
+            web.draggingEnded(drag)
+            try await check("!document.body.dataset.dragging")
+            web.imageTarget = oldTarget
+            drag.draggingPasteboard.clearContents()
+            drag.draggingSourceOperationMask = .move
+          }
+          web.draggingEnded(drag)
           print("FOLDERS OK")
           try await run(
             """

@@ -85,11 +85,10 @@ class ImageDropView: WKWebView {
   }
 
   override func draggingEnded(_ sender: NSDraggingInfo) {
-    if trackingFiles {
-      showTarget("")
-      trackingFiles = false
-    } else {
-      super.draggingEnded(sender)
-    }
+    // AppKit also calls this for internal WebKit drags. WKWebView has no
+    // implementation of this optional callback, so only clean up our file UI.
+    guard trackingFiles else { return }
+    trackingFiles = false
+    showTarget("")
   }
 }
