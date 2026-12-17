@@ -1,0 +1,271 @@
+/* Encourage a drop without hiding the place in the lecture. */
+#dropHint {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  background: light-dark(#eee6d847, #18151055);
+  pointer-events: none;
+  opacity: 0;
+  backdrop-filter: blur(0);
+  transition:
+    opacity 170ms,
+    backdrop-filter 210ms;
+}
+body[data-dragging="over"] #dropHint {
+  opacity: 1;
+  backdrop-filter: blur(4px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #workpane,
+  #sidebar {
+    transition: filter 170ms;
+  }
+  body[data-dragging="over"] :is(#workpane, #sidebar) {
+    filter: blur(2.5px);
+  }
+}
+#slides {
+  position: relative;
+  transition:
+    transform 215ms cubic-bezier(0.2, 0.88, 0.35, 1.28),
+    background 130ms,
+    box-shadow 150ms;
+}
+#slides[aria-busy="true"] i {
+  animation: pulse 0.85s ease-in-out infinite alternate;
+}
+body[data-dragging] #slides {
+  z-index: 11;
+  transform: scale(1.1);
+  background: var(--tint);
+  color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--clay);
+}
+body[data-dragging="over"] #slides {
+  transform: scale(1.32);
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--clay),
+    0 0 0 6px var(--tint),
+    var(--shadow);
+}
+body[data-dragging="over"] #slides i {
+  animation: beckon 0.75s ease-in-out alternate infinite;
+}
+body[data-dragging="over"] #slides::after {
+  content: "松开以添加图片";
+  position: absolute;
+  top: calc(100% + 12px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 5px 9px;
+  color: var(--text);
+  font-size: 11px;
+  box-shadow: var(--shadow);
+}
+@keyframes beckon {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.17) rotate(-8deg);
+  }
+}
+#firstImages {
+  max-width: var(--col);
+  padding: 2px var(--inside) 0 var(--gap);
+}
+.gallery {
+  margin: 16px 0;
+  background: var(--surface);
+  border-radius: 12px;
+  padding: 8px 13px;
+  position: relative;
+  border: 1px solid var(--line);
+  white-space: normal;
+  user-select: none;
+  -webkit-user-select: none;
+  font:
+    13px/1.52 -apple-system,
+    "PingFang SC",
+    sans-serif;
+  cursor: default;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--ink);
+}
+.gallery-head,
+.gallery-foot,
+.image-modes,
+.image-status {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.gallery-head,
+.gallery-foot {
+  min-height: 32px;
+}
+.gallery-head {
+  margin-bottom: 5px;
+}
+.gallery-foot {
+  margin-top: 6px;
+}
+.gallery-head strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.gallery button {
+  min-height: 27px;
+  border-radius: 6px;
+  font-size: 12px;
+  gap: 4px;
+  padding-block: 3px;
+}
+.gallery button.icon-button {
+  width: 28px;
+  color: var(--sub);
+}
+.gallery i svg,
+.gallery .icon-button i svg {
+  width: 16px;
+  height: 16px;
+}
+.gallery .enlarge {
+  margin-left: 5px;
+  margin-right: -4px;
+}
+.gallery-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--sub);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.gallery .move-picture {
+  padding-inline: 7px;
+}
+.gallery .remove-picture {
+  margin-right: -4px;
+}
+.gallery-view {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: auto;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.gallery:not(.gallery-large) .gallery-view {
+  cursor: zoom-in;
+}
+.gallery-view img,
+.gallery-view svg {
+  width: 100%;
+  height: auto;
+  max-height: min(48vh, 480px, var(--picture-height, 480px));
+  display: block;
+  object-fit: contain;
+  min-width: 0;
+}
+.gallery-view img {
+  outline: 1px solid light-dark(#00000019, #ffffff19);
+  outline-offset: -1px;
+  border-radius: 6px;
+}
+.gallery-view svg {
+  color: var(--text);
+  font-family: -apple-system, "PingFang SC", sans-serif;
+}
+.image-modes {
+  gap: 1px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+.image-modes button {
+  min-height: 24px;
+  padding: 3px 9px;
+  color: var(--sub);
+}
+.image-modes button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: 0 1px 3px #18120619;
+}
+.image-status {
+  font-size: 12px;
+  color: var(--sub);
+  gap: 8px;
+}
+.image-status .loader {
+  width: 14px;
+  height: 14px;
+}
+.image-warning {
+  font-size: 12px;
+  color: var(--brand);
+  overflow-wrap: anywhere;
+  margin: 3px 0;
+}
+.gallery-description {
+  font-size: 14px;
+  margin: 12px 0;
+  line-height: 1.6;
+}
+.move-preview {
+  border-left: 2px solid var(--edge);
+  padding-left: 12px;
+  color: var(--sub);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  max-height: 21vh;
+  overflow: auto;
+}
+#dialog:has(.gallery-large) {
+  width: min(91vw, 1180px);
+  max-width: 94vw;
+}
+.gallery-large {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.gallery-large .gallery-view :is(img, svg) {
+  max-height: calc(87vh - 202px);
+}
+#toast button.small {
+  margin-left: 12px;
+  color: inherit;
+  text-decoration: underline;
+}
+@media (hover: hover) {
+  .gallery button:hover {
+    color: var(--ink);
+  }
+  .gallery .remove-picture:hover {
+    color: var(--bad);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-dragging] #slides {
+    transform: none;
+  }
+  body[data-dragging="over"] #dropHint {
+    backdrop-filter: none;
+  }
+}
+@media (max-width: 730px) {
+  .gallery {
+    padding-inline: 8px;
+  }
+  .gallery .move-picture i {
+    display: none;
+  }
+}

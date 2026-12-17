@@ -1,5 +1,8 @@
 // Run only inside the integration build and its isolated library.
 async function verifyDocument(id) {
+  // This fixture replaces the outline provider. Keep it fully offline.
+  $("captionMode").value = "source";
+  $("captionMode").onchange();
   const check = (ok, msg) => {
     if (!ok) throw new Error(msg);
   };

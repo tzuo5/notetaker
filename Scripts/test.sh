@@ -28,6 +28,7 @@ if [[ "$*" == *window* ]]; then
   NOTE_DESK=1 NOTE_TEST="$work/desk" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   NOTE_LONG=1 NOTE_TEST="$work/long" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   NOTE_DOCUMENT=1 NOTE_TEST="$work/document" .build/NotetakerTest.app/Contents/MacOS/Notetaker
+  NOTE_FEATURE=workspace NOTE_TEST="$work/workspace" .build/NotetakerTest.app/Contents/MacOS/Notetaker
   export NOTE_TEST="$work/notes" NOTE_AUDIO="$work/lecture.aiff"
   .build/NotetakerTest.app/Contents/MacOS/Notetaker
 fi

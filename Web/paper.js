@@ -262,6 +262,11 @@ const Paper = (() => {
         if (c.line === first.id && !retain) c.line = other.id;
       }
     for (const n of d.notes) if (n.block === b.id) n.block = other.id;
+    for (const image of d.images || []) {
+      if (image.block !== b.id) continue;
+      image.block = other.id;
+      if (image.line === first.id && !retain) image.line = other.id;
+    }
     for (const h of d.book.history) if (h.topic === b.id) h.topic = other.id;
     for (const e of d.book.edits) if (e.topic === b.id) e.topic = other.id;
     if (d.book.active === b.id) d.book.active = other.id;
@@ -384,6 +389,9 @@ const Paper = (() => {
       for (const l of rest) remember(d, b, l, "合并前");
       for (const c of d.captions)
         if (c.block === b.id && ids.includes(c.line)) c.line = first.id;
+      for (const image of d.images || [])
+        if (image.block === b.id && ids.includes(image.line))
+          image.line = first.id;
       if (ids.includes(d.book.latest?.line)) d.book.latest.line = first.id;
       b.lines = b.lines.filter((l) => !rest.includes(l));
       ids.forEach((id) => used.add(id));
@@ -502,9 +510,9 @@ const Paper = (() => {
         }
         updated.push(...lines);
       }
-      // Never drop a heading carrying a margin annotation.
+      // Never drop a heading carrying a margin annotation or picture.
       if (
-        d.notes.some(
+        [...d.notes, ...(d.images || [])].some(
           (n) =>
             n.block === b.id && n.line && !updated.some((l) => l.id === n.line),
         )

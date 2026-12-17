@@ -19,6 +19,15 @@
     <script src="paper.js" defer></script>
     <script src="editor.js" defer></script>
     <script src="diagrams.js" defer></script>
+    <link rel="stylesheet" href="panes.css" />
+    <link rel="stylesheet" href="gallery.css" />
+    <script src="panes.js" defer></script>
+    <script src="translation.js" defer></script>
+    <script src="captions.js" defer></script>
+    <script src="picture-data.js" defer></script>
+    <script src="illustration.js" defer></script>
+    <script src="gallery.js" defer></script>
+    <script src="attachments.js" defer></script>
     <script src="workspace.js" defer></script>
     <script src="document.js" defer></script>
     <script src="app.js" defer></script>
@@ -103,6 +112,15 @@
           </button>
         </footer>
       </aside>
+      <div
+        id="sideSplit"
+        class="split"
+        tabindex="0"
+        role="separator"
+        aria-label="笔记库宽度"
+        aria-orientation="vertical"
+        aria-controls="sidebar"
+      ></div>
       <div id="page">
         <section class="heading">
           <div class="titlebar">
@@ -115,8 +133,12 @@
             <button id="continueLesson" hidden title="在原录音后接着记录">
               <i data-i="sound"></i><span>接着上课</span>
             </button>
-            <button id="slides" title="附加可提取文字的 PDF">
-              <i data-i="attach"></i><span>添加课件</span>
+            <button
+              id="slides"
+              title="添加图片或 PDF，也可以把截图拖到这里"
+              aria-label="添加文件"
+            >
+              <i data-i="attach"></i><span>添加文件</span>
             </button>
             <button id="export" title="导出 Markdown　⌘E">
               <i data-i="download"></i>导出
@@ -129,106 +151,137 @@
             <span id="saved"></span>
           </div>
         </section>
-        <div class="columnheads grid">
-          <div>
-            <button
-              id="contents"
-              class="small"
-              aria-haspopup="true"
-              aria-expanded="false"
-            >
-              <i data-i="list"></i>课堂大纲<i data-i="down"></i></button
-            ><span id="progress"></span
-            ><button id="cards" class="small">
-              <i data-i="cards"></i>概念卡<span id="cardCount"></span>
-            </button>
-            <button
-              id="revisions"
-              class="small"
-              hidden
-              aria-label="正文历史版本"
-              title="正文历史版本"
-            >
-              <i data-i="history"></i>
-            </button>
-            <button id="suspend" class="small" hidden>暂停整理</button>
-            <button id="retry" class="small" hidden>继续整理</button>
-            <button class="small" id="follow" hidden>↓ 回到最新</button>
-          </div>
-          <div>
-            <i data-i="pen"></i>我的旁注
-            <button id="allnotes" class="small">
-              查看全部<i data-i="right"></i>
-            </button>
-          </div>
-        </div>
-        <main id="scroll">
-          <div id="outline"></div>
-          <div class="grid" id="pending" hidden>
+        <div id="workpane">
+          <div class="columnheads grid">
             <div>
-              <span class="pulse"></span
-              ><span id="listening" role="status">正在讲</span>
-              <button id="backfill" class="small" hidden></button>
-              <span id="partial"></span>
+              <button
+                id="contents"
+                class="small"
+                aria-haspopup="true"
+                aria-expanded="false"
+              >
+                <i data-i="list"></i>课堂大纲<i data-i="down"></i></button
+              ><span id="progress"></span
+              ><button id="cards" class="small">
+                <i data-i="cards"></i>概念卡<span id="cardCount"></span>
+              </button>
+              <button
+                id="revisions"
+                class="small"
+                hidden
+                aria-label="正文历史版本"
+                title="正文历史版本"
+              >
+                <i data-i="history"></i>
+              </button>
+              <button id="suspend" class="small" hidden>暂停整理</button>
+              <button id="retry" class="small" hidden>继续整理</button>
+              <button class="small" id="follow" hidden>↓ 回到最新</button>
             </div>
             <div>
-              <button id="early" class="add">
-                <i data-i="plus"></i>写下此刻的想法
+              <i data-i="pen"></i>我的旁注
+              <button id="allnotes" class="small">
+                查看全部<i data-i="right"></i>
               </button>
             </div>
           </div>
-        </main>
-        <section id="captions">
-          <div class="strip">
-            <i data-i="sound"></i>课堂字幕<span
-              class="mono"
-              id="duration"
-            ></span>
-            <div class="grow"></div>
-            <button id="pause" class="small" hidden>停止回放</button>
-            <button id="return" class="small" hidden>↓ 回到实时</button>
-            <button
-              id="fold"
-              class="icon-button"
-              aria-label="收起或展开字幕"
-              aria-expanded="true"
-              aria-controls="lines"
-            >
-              <i data-i="down"></i>
-            </button>
-          </div>
-          <div id="lines"></div>
-        </section>
+          <main id="scroll">
+            <div id="firstImages" hidden></div>
+            <div id="outline"></div>
+            <div class="grid" id="pending" hidden>
+              <div>
+                <span class="pulse"></span
+                ><span id="listening" role="status">正在讲</span>
+                <button id="backfill" class="small" hidden></button>
+                <span id="partial"></span>
+              </div>
+              <div>
+                <button id="early" class="add">
+                  <i data-i="plus"></i>写下此刻的想法
+                </button>
+              </div>
+            </div>
+          </main>
+          <div
+            id="noteSplit"
+            class="split"
+            tabindex="0"
+            role="separator"
+            aria-label="旁注宽度"
+            aria-orientation="vertical"
+            aria-controls="editor outline"
+          ></div>
+          <section id="captions" aria-label="课堂字幕">
+            <div
+              id="captionSplit"
+              class="split"
+              tabindex="0"
+              role="separator"
+              aria-label="字幕高度"
+              aria-orientation="horizontal"
+              aria-controls="captions"
+            ></div>
+            <div class="strip">
+              <i data-i="sound"></i><span class="strip-label">课堂字幕</span
+              ><span class="mono" id="duration"></span>
+              <div class="grow"></div>
+              <button id="pause" class="small" hidden>停止回放</button>
+              <button id="return" class="small" hidden>↓ 回到实时</button>
+              <label
+                class="caption-mode"
+                title="只翻译新听到的内容。选「原文」可暂停翻译，译文语言在设置中更改。"
+              >
+                <i data-i="language"></i>
+                <select id="captionMode" aria-label="字幕显示">
+                  <option value="both">双语</option>
+                  <option value="source">原文</option>
+                  <option value="target">译文</option>
+                </select>
+                <i data-i="down"></i>
+              </label>
+              <button
+                id="fold"
+                class="icon-button"
+                aria-label="收起或展开字幕"
+                aria-expanded="true"
+                aria-controls="lines"
+              >
+                <i data-i="down"></i>
+              </button>
+            </div>
+            <div id="lines"></div>
+          </section>
+          <aside id="editor" hidden>
+            <div class="row">
+              <i data-i="pen"></i>
+              <b id="editorTitle">我的想法</b>
+              <div class="grow"></div>
+              <button id="closeEdit" class="icon-button" aria-label="收起">
+                <i data-i="x"></i>
+              </button>
+            </div>
+            <blockquote id="quote"></blockquote>
+            <div id="thread"></div>
+            <div class="composer">
+              <textarea
+                id="draft"
+                rows="3"
+                placeholder="写下想法或问题…"
+                aria-label="旁注内容"
+              ></textarea>
+              <div class="row">
+                <span class="hint" id="draftHint">只记录，不会自动提问</span>
+                <div class="grow"></div>
+                <button id="keep">存好</button>
+                <button id="ask" class="primary">问 AI</button>
+              </div>
+            </div>
+          </aside>
+        </div>
       </div>
     </div>
     <nav id="toc" aria-label="本文目录" popover="auto"></nav>
     <div id="format" role="toolbar" aria-label="编辑选中文字" hidden></div>
-    <aside id="editor" hidden>
-      <div class="row">
-        <i data-i="pen"></i>
-        <b id="editorTitle">我的想法</b>
-        <div class="grow"></div>
-        <button id="closeEdit" class="icon-button" aria-label="收起">
-          <i data-i="x"></i>
-        </button>
-      </div>
-      <blockquote id="quote"></blockquote>
-      <div id="thread"></div>
-      <div class="composer">
-        <textarea
-          id="draft"
-          rows="3"
-          placeholder="写下想法或问题…"
-          aria-label="旁注内容"
-        ></textarea>
-        <div class="row">
-          <span class="hint" id="draftHint">只记录，不会自动提问</span>
-          <div class="grow"></div>
-          <button id="keep">存好</button>
-          <button id="ask" class="primary">问 AI</button>
-        </div>
-      </div>
-    </aside>
     <div id="sticker" hidden></div>
     <dialog id="dialog" aria-labelledby="dialogTitle">
       <div class="row">
@@ -240,6 +293,7 @@
       </div>
       <section id="panel"></section>
     </dialog>
+    <div id="dropHint" aria-hidden="true"></div>
     <div id="toast" role="status" hidden></div>
   </body>
 </html>

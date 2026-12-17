@@ -6,6 +6,11 @@ const Workspace = (() => {
   const narrow = matchMedia("(max-width: 1010px)");
   const editors = new Map();
   let selected;
+  // User preferences live next to the library, independent of a lecture.
+  function preference(key, value) {
+    shelf[key] = value;
+    return mac("shelf", { shelf });
+  }
   function syncShelf() {
     renderTree();
     return mac("shelf", { shelf });
@@ -281,6 +286,7 @@ const Workspace = (() => {
     shelf = { folders: [], locations: {}, ...info.shelf };
     scale(info.zoom);
     showSide(!narrow.matches && !shelf.hidden);
+    Panes.init(shelf.layout, preference);
     narrow.onchange = () => showSide(!narrow.matches && !shelf.hidden);
     $("library").onclick = () => {
       showSide($("sidebar").hidden);
@@ -323,7 +329,7 @@ const Workspace = (() => {
     const r = api.view.coordsAtPos(from);
     if (
       r.top < $("scroll").getBoundingClientRect().top - 1 ||
-      r.top > $("scroll").getBoundingClientRect().bottom
+      r.top > $("captions").getBoundingClientRect().top
     )
       return hideFormat();
     const dock = $("format");
@@ -469,6 +475,11 @@ const Workspace = (() => {
       math,
       transcript: raw(b),
       notes: () => notes(b),
+      widgets: () => Gallery.widgets(b),
+      visibleBottom: () => $("captions").getBoundingClientRect().top,
+      scrollBy: (pixels) => {
+        $("scroll").scrollTop += pixels;
+      },
       project: (rows, changed) => Manuscript.project(b, rows, changed),
       fold: (id) => Manuscript.fold(b, id),
       focus: () => {
@@ -506,6 +517,7 @@ const Workspace = (() => {
     init,
     scale,
     scaleControls,
+    preference,
     current,
     dispose,
     release(b) {

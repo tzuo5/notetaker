@@ -95,6 +95,7 @@ function initial(block, transcript) {
 }
 function termDecorations(doc, terms, notes, block, options) {
   const decorations = [];
+  const widgets = new Map((options.widgets?.() || []).map((w) => [w.line, w]));
   const seen = new Set();
   const order = terms
     .map((t, i) => [t, i])
@@ -104,6 +105,17 @@ function termDecorations(doc, terms, notes, block, options) {
     if (block.lines) {
       if (p.type.name === "heading") seen.clear();
       const l = block.lines.find((l) => l.id === p.attrs.line);
+      const widget = widgets.get(p.attrs.line);
+      if (widget)
+        decorations.push(
+          Decoration.widget(start + p.nodeSize, widget.make, {
+            side: -1,
+            key: "image-" + widget.line + "-" + widget.key,
+            stopEvent: () => true,
+            ignoreSelection: true,
+            destroy: (host) => host.stopImage?.(),
+          }),
+        );
       if (l?.suggestion && p.content.size) {
         decorations.push(
           Decoration.inline(start + 1, start + 1 + p.content.size, {
@@ -376,7 +388,18 @@ export function mount(host, block, options) {
       view.updateState(next);
       if (view.hasFocus()) options.select(api);
     },
-    handleScrollToSelection: () => false,
+    handleScrollToSelection(view) {
+      // The full-height margin shares this scroll container. Stop a typing
+      // cursor from slipping under the shorter outline's transcript.
+      const bottom = options.visibleBottom?.();
+      if (!bottom || !view.hasFocus()) return false;
+      const rect = view.coordsAtPos(view.state.selection.head);
+      if (rect.bottom > bottom - 12) {
+        options.scrollBy?.(rect.bottom - bottom + 22);
+        return true;
+      }
+      return false;
+    },
   });
   const api = {
     view,

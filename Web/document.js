@@ -65,7 +65,7 @@ const Manuscript = (() => {
         }
         for (const c of doc.captions)
           if (c.block === b.id && c.line === old.id) c.line = target?.id;
-        for (const n of doc.notes)
+        for (const n of [...doc.notes, ...(doc.images || [])])
           if (n.block === b.id && n.line === old.id) n.line = target?.id;
       }
     b.edited = true;
@@ -182,6 +182,14 @@ const Manuscript = (() => {
         .querySelector(".fold-inline")
         ?.setAttribute("aria-expanded", String(!folded));
       if (!stop && folded) stop = Number(level) || 2;
+    }
+    for (const fig of el.querySelectorAll(".gallery[data-photo-line]")) {
+      const l = locate(b, fig.dataset.photoLine);
+      fig.classList.toggle(
+        "rolled-line",
+        !!l?.classList.contains("rolled-line") ||
+          !!b.folded?.includes(fig.dataset.photoLine),
+      );
     }
   }
   function reveal(b, line) {
@@ -548,6 +556,8 @@ const Manuscript = (() => {
     const previous = follow;
     follow = false;
     bind();
+    PictureData.validate(doc);
+    Gallery.unattached();
     for (const b of doc.blocks) {
       paint(b);
       paintNotes(b);
@@ -597,7 +607,7 @@ const Manuscript = (() => {
         box.clientHeight;
     $("pending").classList.toggle("following-line", trackLine);
     const visible =
-      box.clientHeight - (trackLine ? $("pending").offsetHeight : 0);
+      Panes.visibleHeight() - (trackLine ? $("pending").offsetHeight : 0);
     if (
       explicit ||
       rect.top < bounds.top ||

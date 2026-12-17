@@ -13,7 +13,8 @@ enum CodexText {
     }
   }
   static func complete(
-    model: String, instructions: String, input: String, timeout: TimeInterval = 85
+    model: String, instructions: String, input: String, timeout: TimeInterval = 85,
+    image: URL? = nil
   ) throws -> String {
     guard let cli = executable else { throw Problem("请先安装 Codex CLI 并使用 ChatGPT 登录，或在设置中选用 API。") }
     let files = FileManager.default
@@ -34,16 +35,19 @@ enum CodexText {
     var env = ProcessInfo.processInfo.environment.filter { allowed.contains($0.key) }
     env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
     task.environment = env
-    task.arguments = [
-      "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
-      "--sandbox", "read-only", "-c", "approval_policy=\"never\"", "-c", "web_search=\"disabled\"",
-      "-c", "model_reasoning_effort=\"low\"", "-c", "model_instructions_file=\"\(policy.path)\"",
-      "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
-      "-c", "features.js_repl=false", "-c", "features.apps=false", "-c",
-      "features.multi_agent=false",
-      "-c", "features.multi_agent_v2=false", "-c", "features.memories=false",
-      "-m", model, "--color", "never", "--output-last-message", output.path, "-",
-    ]
+    task.arguments =
+      [
+        "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
+        "--sandbox", "read-only", "-c", "approval_policy=\"never\"", "-c",
+        "web_search=\"disabled\"",
+        "-c", "model_reasoning_effort=\"low\"", "-c", "model_instructions_file=\"\(policy.path)\"",
+        "-c", "features.shell_tool=false", "-c", "features.unified_exec=false",
+        "-c", "features.js_repl=false", "-c", "features.apps=false", "-c",
+        "features.multi_agent=false",
+        "-c", "features.multi_agent_v2=false", "-c", "features.memories=false",
+      ] + (image.map { ["--image", $0.path] } ?? []) + [
+        "-m", model, "--color", "never", "--output-last-message", output.path, "-",
+      ]
     let pipe = Pipe()
     task.standardInput = pipe
     task.standardOutput = FileHandle.nullDevice

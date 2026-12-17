@@ -325,13 +325,6 @@ kbd {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-#editor {
-  width: clamp(282px, 30vw, 430px);
-}
-body:has(#sidebar:not([hidden])) #editor {
-  width: clamp(282px, 24.5vw, 410px);
-  right: 14px;
-}
 #quote {
   white-space: pre-wrap;
 }
@@ -572,10 +565,6 @@ body:has(#sidebar:not([hidden])) #editor {
   #saved {
     display: none;
   }
-  #editor {
-    right: 8px;
-    padding: 11px;
-  }
   #page {
     --gap: 18px;
     --inside: 15px;
@@ -655,10 +644,6 @@ body:has(#sidebar:not([hidden])) #editor {
   }
   .block-body .section-tools {
     top: 16px;
-  }
-  #editor {
-    top: 60px;
-    max-height: calc(100vh - 72px);
   }
   #thread {
     min-height: 35px;

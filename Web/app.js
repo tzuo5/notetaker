@@ -8,6 +8,10 @@ const mac = async (method, data = {}) => {
   return method === "load" ? JSON.parse(value) : value;
 };
 const paths = {
+  left: "M14 6l-6 6 6 6",
+  expand: "M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6",
+  move: "M12 3v18M3 12h18M9 6l3-3 3 3m3 3 3 3-3 3m-9 3 3 3 3-3M6 9l-3 3 3 3",
+  trash: "M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7",
   history: "M3 12a9 9 0 119 9 9 9 0 01-7-3M3 4v8h7M12 7v5l3 2",
   lesson: "M2 5q5-2 10 1q5-3 10-1v14q-5-2-10 1q-5-3-10-1ZM12 6v14",
   computer: "M3 17V5h18v12zM2 20h20M7 10v2m3-4v6m4-7v8m3-5v2",
@@ -169,21 +173,37 @@ function sample() {
     [
       0,
       "Our train starts at two meters per second. Its acceleration is constant.",
+      "列车初速度为 2 米每秒，加速度保持不变。",
     ],
-    [5, "Four seconds later, its velocity is fourteen meters per second."],
-    [10, "The area under the velocity curve gives us the displacement."],
+    [
+      5,
+      "Four seconds later, its velocity is fourteen meters per second.",
+      "4 秒后，列车的速度为 14 米每秒。",
+    ],
+    [
+      10,
+      "The area under the velocity curve gives us the displacement.",
+      "速度曲线下的有向面积就是位移。",
+    ],
     [
       15,
       "Split the shape into a rectangle and a triangle. That gives us thirty-two meters.",
+      "把图形分成一个长方形和一个三角形，相加得到 32 米。",
     ],
-    [21, "Now look at the slope of this line. It gives the acceleration."],
+    [
+      21,
+      "Now look at the slope of this line. It gives the acceleration.",
+      "再看这条直线的斜率，它就是加速度。",
+    ],
     [
       26,
       "On a level track, weight and normal force balance. The forward driving force exceeds resistance.",
+      "在水平轨道上，重力与支持力平衡，向前的牵引力大于阻力。",
     ],
-  ].map(([start, text], i) => ({
+  ].map(([start, text, chinese], i) => ({
     start,
     text,
+    translation: { language: "zh-Hans", text: chinese },
     end: start + 5,
     block: ["a", "a", "b", "b", "c", "d"][i],
   }));
@@ -333,7 +353,15 @@ function persist() {
       throw e;
     });
 }
-window.flush = persist;
+window.flush = async () => {
+  // On quit, give the last local translation a chance to settle. A slow
+  // network must never hold up termination indefinitely.
+  LiveCaptions.end();
+  const until = performance.now() + 1200;
+  while (LiveCaptions.busy() && performance.now() < until)
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  return persist();
+};
 function save() {
   if (!isDemo() && !saveTimer)
     saveTimer = setTimeout(() => {
@@ -706,6 +734,7 @@ function renderExtras(host, b) {
     .slice(Math.max(i - 3, 0), i)
     .map((item) => planned.get(item.id));
   const diagram = Diagrams.choose(b, prior);
+  const groups = Gallery.groups(b);
   planned.set(b.id, diagram?.kind);
   const nodes = [];
   if (b.formula) {
@@ -718,7 +747,8 @@ function renderExtras(host, b) {
     };
     nodes.push(eq);
   }
-  if (diagram) {
+  if (!b.lines) for (const g of groups) nodes.push(Gallery.render(g, b));
+  if (diagram && !groups.some((g) => g.diagram)) {
     const en = doc.language === "en-en";
     const fig = mk("figure", "figure schematic");
     const head = mk("div", "row");
@@ -740,7 +770,7 @@ function renderExtras(host, b) {
     fig.append(head, Diagrams.draw(diagram, en));
     nodes.push(fig);
   }
-  if (b.graph) {
+  if (b.graph && !groups.some((g) => g.plot)) {
     const fig = mk("div", "figure");
     if (b.plot) fig.append(rich(mk("b"), b.plot.title), chart(b.plot));
     else if (b.plotError) {
@@ -852,7 +882,7 @@ function newLine(c, index) {
   stamp.disabled = isDemo() || !!doc.textOnly;
   stamp.title = isDemo() || doc.textOnly ? "仅字幕，无录音" : "回听这句话";
   const label = action(
-    c.text,
+    "",
     () =>
       jump(
         doc.blocks.find((b) => b.id === c.block),
@@ -860,6 +890,8 @@ function newLine(c, index) {
       ),
     "words",
   );
+  label.append(mk("span", "original", c.text));
+  LiveCaptions.restore(label, c);
   row.append(stamp, label);
   $("lines").append(row);
 }
@@ -966,7 +998,9 @@ function showCaptions(open) {
   $("lines").hidden = !open;
   $("fold").setAttribute("aria-expanded", String(open));
   $("fold").replaceChildren(icon(open ? "down" : "up"));
+  Panes.layout();
   if (open) latestCaption();
+  if (mode && follow) latest();
 }
 $("fold").onclick = () => showCaptions($("lines").hidden);
 function refresh() {
@@ -983,8 +1017,9 @@ function refresh() {
       ? working || "正在准备…"
       : doc.captions.length + " 句字幕" + (doc.textOnly ? " · 无音频" : "");
   $("badge").title = doc.audioLabel ? "上课音源 · " + doc.audioLabel : "";
-  $("slides").querySelector("span").textContent =
-    doc.slides?.name || "添加课件";
+  $("slides").title =
+    "添加图片或 PDF，也可以把截图拖到这里" +
+    (doc.slides?.name ? "\n已附加 · " + doc.slides.name : "");
   $("provider").querySelector("span").textContent =
     account.provider === "sub"
       ? "OpenAI 订阅 · " + account.model.replace("gpt-", "")
@@ -1037,6 +1072,8 @@ function display(note) {
   Workspace.dispose();
   planned.clear();
   doc = note;
+  LiveCaptions.reset();
+  Gallery.reset();
   Workspace.current(doc);
   $("cards").hidden = true;
   for (const n of note.notes)
@@ -1071,6 +1108,7 @@ function display(note) {
   $("scroll").scrollTop = 0;
   $("lines").scrollTop = 0;
   refresh();
+  Pictures.syncTarget();
 }
 $("title").oninput = () => {
   doc.title = $("title").value;
@@ -1276,6 +1314,10 @@ function append(c) {
   if (!b?.open) {
     b = { id: uid(), start: c.start, open: true };
     doc.blocks.push(b);
+    if (doc.images?.some((p) => !p.block)) {
+      PictureData.validate(doc);
+      Gallery.unattached();
+    }
     if (mode === "record")
       batchTimer = setTimeout(
         () => seal(b),
@@ -1423,13 +1465,11 @@ function fromMac(event, d) {
         span.id = "provisional";
         $("lines").append(span);
       }
-      span.replaceChildren(
-        mk("span", "time", Core.time(d.start)),
-        mk("div", "words", partial),
-      );
+      LiveCaptions.draft(span, d);
       latest();
       latestCaption();
     }
+    LiveCaptions.receive(d);
   }
   if (event === "signal" && mode === "record") {
     const silent = d.value === "silent";
@@ -1467,6 +1507,7 @@ function fromMac(event, d) {
     if (!d.playing) pause();
   }
   if (event === "done") {
+    LiveCaptions.end();
     if (Number.isFinite(d.duration)) doc.duration = d.duration;
     $("provisional")?.remove();
     mode = "";
@@ -1517,6 +1558,14 @@ setInterval(() => {
 async function readyToLeave() {
   if (mode) {
     toast("请先结束上课或停止转写。");
+    return false;
+  }
+  if (LiveCaptions.busy()) {
+    toast("正在保存新字幕的译文，请稍候。");
+    return false;
+  }
+  if (Pictures.busy()) {
+    toast("正在保存或识别图片，请稍候。");
     return false;
   }
   if (
@@ -1754,11 +1803,12 @@ async function begin(type, resume = false) {
         (lang === "zh-zh" ? "中文" : "英文") +
         "语音，" +
         (account.provider === "local"
-          ? "仅保存原话和旁注。"
+          ? "仅在本机处理。"
           : (lang === "en-en" ? "英文" : "中文") +
             "大纲由 " +
             providers[account.provider][0] +
-            " 生成。"),
+            " 生成。") +
+        (type === "record" ? LiveCaptions.summary(lang) : ""),
     ),
   );
   panel.append(
@@ -1767,8 +1817,8 @@ async function begin(type, resume = false) {
       "hint",
       "音频和笔记保存在本机。" +
         (account.provider === "local"
-          ? ""
-          : "转写、课件摘录、相关正文及其修改会发给所选模型，可能消耗订阅额度或 API 费用。旁注只在你主动提问时发送。") +
+          ? "本机翻译需安装语言包。"
+          : "转写、课件摘录、相关正文及修改和你添加的图片会按需发给所选模型。整理、翻译和识图会消耗额度。旁注只在你主动提问时发送。") +
         "请确认你有权录音和处理这些内容。",
     ),
   );
@@ -1829,20 +1879,6 @@ async function begin(type, resume = false) {
 }
 $("record").onclick = () => begin("record");
 $("import").onclick = () => begin("import");
-$("slides").onclick = async () => {
-  if (isDemo()) {
-    upcomingSlides = await mac("slides");
-    if (upcomingSlides) toast("将附加到下一堂课 · " + upcomingSlides.name);
-    return;
-  }
-  const pdf = await mac("slides");
-  if (pdf) {
-    doc.slides = pdf;
-    save();
-    refresh();
-    toast("课件将用于后续要点和追问。");
-  }
-};
 function settings() {
   const panel = dialog("设置");
   panel.innerHTML =
@@ -1876,12 +1912,41 @@ function settings() {
         ? "已找到 Codex CLI。使用 ChatGPT 订阅登录，默认 GPT-6.2-Sol · low。"
         : "请安装 Codex CLI，用 ChatGPT 登录后重新启动应用。"
       : local
-        ? "只做本机转写和旁注，不发送文字。"
+        ? "仅使用本机转写和已安装的翻译语言包，不发送文字或图片。"
         : "密钥存入 Mac 钥匙串。自定义地址使用 OpenAI 兼容的 /chat/completions 接口。";
   }
   $("service").onchange = update;
   update();
+  LiveCaptions.settings();
+  const locked = !!(
+    mode ||
+    pumping ||
+    plotBusy ||
+    LiveCaptions.busy() ||
+    Manuscript.busy() ||
+    Pictures.busy()
+  );
+  if (locked) {
+    for (const id of [
+      "lang",
+      "service",
+      "model",
+      "endpoint",
+      "key",
+      "remove",
+      "test",
+    ])
+      $(id).disabled = true;
+    $("explain").textContent =
+      "上课或整理期间可更改字幕译文语言。授课语言和模型请在结束后修改。";
+  }
   $("apply").onclick = async () => {
+    if (locked) {
+      await LiveCaptions.apply();
+      close();
+      toast("已保存，字幕语言从新听到的内容开始生效。");
+      return;
+    }
     const config = {
       provider: $("service").value,
       model: $("model").value.trim(),
@@ -1898,6 +1963,7 @@ function settings() {
       remove: $("remove").checked,
     });
     account = config;
+    await LiveCaptions.apply();
     close();
     refresh();
     toast("已保存。语言将用于下一堂课。");
@@ -1941,8 +2007,26 @@ $("allnotes").onclick = () => {
     );
   }
 };
-function exportMarkdown() {
+function exportMarkdown(folder = "") {
   const md = ["# " + doc.title, ""];
+  function figures(block, line) {
+    for (const pic of doc.images || []) {
+      if (pic.block !== block || (line && line !== pic.line)) continue;
+      const title = pic.title.replace(/[\[\]<>\\]/g, "");
+      if (md.at(-1)) md.push("");
+      if (folder) {
+        const base = folder + "/" + pic.asset;
+        md.push(
+          "![" + title + "](" + base + (pic.drawing ? ".png" : ".jpg") + ")",
+          "",
+        );
+        if (pic.drawing) md.push("[查看原图](" + base + ".jpg)", "");
+      } else md.push("**插图 · " + title + "**", "");
+      if (pic.description) md.push("> " + pic.description, "");
+      if (pic.uncertain) md.push("> 待核对 · " + pic.uncertain, "");
+    }
+  }
+  figures(null);
   let chapter;
   for (const b of doc.blocks) {
     const [heading, ...lines] = NotebookEditor.markdown(b);
@@ -1955,10 +2039,11 @@ function exportMarkdown() {
         );
       }
       let list = false;
-      for (let line of [heading, ...lines]) {
+      for (const [i, line] of [heading, ...lines].entries()) {
         const item = /^(- |\d+\. )/.test(line);
         if (!(item && list) && md.at(-1)) md.push("");
         md.push(line.replace(/^(#{1,5}) /, "#$1 "));
+        if (b.lines[i]) figures(b.id, b.lines[i].id);
         list = item;
       }
       md.push("");
@@ -1969,6 +2054,7 @@ function exportMarkdown() {
         ...(lines.length ? lines : [raw(b)]).map((p) => "- " + p),
         "",
       );
+    if (!b.lines) figures(b.id);
     if (b.formula) md.push("$$", b.formula, "$$", "");
     const spec = Diagrams.choose(b);
     if (spec)
@@ -2021,12 +2107,39 @@ function exportMarkdown() {
   md.push(
     "## 课堂字幕",
     "",
-    ...doc.captions.map((c) => Core.time(c.start) + "　" + c.text + "\n"),
+    ...doc.captions.map(
+      (c) =>
+        Core.time(c.start) +
+        "　" +
+        c.text +
+        (c.translation?.text ? "  \n" + c.translation.text : "") +
+        "\n",
+    ),
   );
   return md.join("\n");
 }
-$("export").onclick = () =>
-  mac("export", { title: doc.title, text: exportMarkdown() });
+async function exportBundle() {
+  const images = [...(doc.images || [])],
+    folder = images.length ? "Notetaker-" + uid() : "";
+  const payload = {
+    id: doc.id,
+    title: doc.title,
+    text: exportMarkdown(folder),
+    folder,
+    images: [],
+  };
+  const en = doc.language === "en-en";
+  for (const { asset, title, drawing } of images) {
+    const item = { asset };
+    if (drawing) {
+      item.diagram = await Illustration.png(drawing, title, en);
+      if (!item.diagram) throw Error("插图无法导出，请检查「" + title + "」。");
+    }
+    payload.images.push(item);
+  }
+  return payload;
+}
+$("export").onclick = async () => mac("export", await exportBundle());
 async function init() {
   const info = await mac("boot");
   renderTheme(info.appearance);
@@ -2034,6 +2147,8 @@ async function init() {
   account = info.account;
   canSub = info.codex;
   Workspace.init(info);
+  LiveCaptions.init(info.shelf?.captions);
+  Pictures.init();
   Manuscript.init();
   let last = info.library[0];
   if (last) {

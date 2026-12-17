@@ -17,7 +17,7 @@ private enum Appearance: String {
 
 // WebKit lays out the toolbar. Start drags synchronously in AppKit so
 // buttons and selectable lecture text retain the usual WebKit behavior.
-final class NotebookView: WKWebView {
+final class NotebookView: ImageDropView {
   var dragAreas: [NSRect] = []
   var onZoom: ((Int) -> Void)?
 
@@ -41,11 +41,7 @@ final class NotebookView: WKWebView {
   }
 
   override func mouseDown(with event: NSEvent) {
-    var point = convert(event.locationInWindow, from: nil)
-    if !isFlipped { point.y = bounds.height - point.y }
-    // WebKit reports the draggable parts of the toolbar in CSS pixels.
-    point.x /= pageZoom
-    point.y /= pageZoom
+    let point = pagePoint(event.locationInWindow)
     guard dragAreas.contains(where: { $0.contains(point) }) else {
       super.mouseDown(with: event)
       return
@@ -66,6 +62,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
   private var window: NSWindow!
   var web: NotebookView!
   let library = Library()
+  private let captionTranslation = CaptionTranslation()
+  private let pictures = LectureImages()
   let playback = Playback()
   var speech: LectureSpeech?
   var capturing: String?
@@ -98,6 +96,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     config.websiteDataStore = .nonPersistent()
     config.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "mac")
     web = NotebookView(frame: .zero, configuration: config)
+    web.registerForDraggedTypes(web.registeredDraggedTypes + [.fileURL])
     zoom = min(150, max(75, zoom))
     web.pageZoom = CGFloat(zoom) / 100
     web.onZoom = { [weak self] step in self?.adjustZoom(step) }
@@ -181,6 +180,9 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     emit("zoom", zoom)
   }
   @objc func exportNote(_ sender: Any?) { emit("action", "export") }
+  func applicationWillTerminate(_ notification: Notification) {
+    pictures.clearExample()
+  }
   func windowShouldClose(_ sender: NSWindow) -> Bool {
     NSApp.terminate(nil)
     return false
@@ -277,6 +279,9 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
       let account = try JSONDecoder().decode(
         Account.self, from: JSONSerialization.data(withJSONObject: params["account"] ?? [:]))
       try account.store(key: str("key"), remove: params["remove"] as? Bool ?? false)
+    case "translateLocal", "translationStatus", "downloadTranslation":
+      return try await captionTranslation.handle(
+        method, source: str("source"), target: str("target"), text: str("text"), in: window)
     case "ask":
       var account = Account.current
       if ["en-zh", "en-en", "zh-zh"].contains(str("language")) {
@@ -317,11 +322,71 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     case "slides":
       guard let url = pickFile([.pdf]) else { return NSNull() }
       return try await Task.detached { try slideText(url) }.value
+    case "imageTarget":
+      web.imageTarget = nil
+      if let rect = params["rect"] as? [Double], rect.count == 4, !id.isEmpty {
+        web.imageTarget = (id, CGRect(x: rect[0], y: rect[1], width: rect[2], height: rect[3]))
+      }
+    case "attach", "takeDrop":
+      let urls: [URL]
+      if method == "takeDrop" {
+        urls = web.consume(str("key"), id: id)
+      } else {
+        #if TESTING
+          if let url = ProcessInfo.processInfo.environment["NOTE_IMAGE"] {
+            urls = [URL(fileURLWithPath: url)]
+          } else {
+            urls = await chooseFiles()
+          }
+        #else
+          urls = await chooseFiles()
+        #endif
+      }
+      let files = pictures
+      return await Task.detached {
+        urls.map { url -> Object in
+          if method == "takeDrop" && url.pathExtension.lowercased() == "pdf" {
+            return ["error": "PDF 请点击「添加文件」选择。"]
+          }
+          do { return try files.read(id, url: url) } catch {
+            return ["error": error.localizedDescription]
+          }
+        }
+      }.value
+    case "dropImage":
+      let encoded = str("data")
+      let name = str("name")
+      let files = pictures
+      return try await Task.detached {
+        guard encoded.utf8.count <= LectureImages.maxBytes * 4 / 3 + 4,
+          let data = Data(base64Encoded: encoded)
+        else {
+          throw Problem("请拖入有效的图片，单张最多 24 MB。")
+        }
+        return try files.store(id, bytes: data, name: name)
+      }.value
+    case "image":
+      let files = pictures
+      let asset = str("asset")
+      let full = params["full"] as? Bool == true
+      return try await Task.detached { try files.load(id, asset, full: full) }.value
+    case "analyzePicture":
+      var account = Account.current
+      if ["en-zh", "zh-zh", "en-en"].contains(str("language")) {
+        account.language = str("language")
+      }
+      return try await Inference.run(
+        "picture", payload: str("payload"), account: account,
+        image: pictures.preview(id, str("asset")))
     case "export":
       let panel = NSSavePanel()
       panel.nameFieldStringValue = str("title").replacingOccurrences(of: "/", with: "-") + ".md"
+      if !(params["images"] as? [Object] ?? []).isEmpty {
+        panel.message = "随笔记导出图片。重绘图和去除元数据的图片副本会保存在同一位置的独立文件夹里。"
+      }
       if panel.runModal() == .OK, let url = panel.url {
-        try str("text").write(to: url, atomically: true, encoding: .utf8)
+        let files = pictures
+        try await Task.detached { try files.export(params, to: url) }.value
       }
     case "lessonOptions": return LessonInput.options()
     case "new":
@@ -438,5 +503,22 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     default: throw Problem("无效操作")
     }
     return true
+  }
+
+  private func chooseFiles() async -> [URL] {
+    let panel = NSOpenPanel()
+    panel.allowedContentTypes = [.pdf, .image]
+    panel.allowsMultipleSelection = true
+    panel.canChooseDirectories = false
+    panel.prompt = "添加文件"
+    panel.message =
+      Account.current.provider == "local"
+      ? "图片和 PDF 保留在本机。"
+      : "会把选中的图片和相关正文交给当前模型识别。PDF 只提取文字。"
+    return await withCheckedContinuation { result in
+      panel.beginSheetModal(for: window) { choice in
+        result.resume(returning: choice == .OK ? panel.urls : [])
+      }
+    }
   }
 }

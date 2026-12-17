@@ -5,7 +5,7 @@ mkdir -p .build dist
 if [[ ! -d node_modules/katex/dist || ! -x node_modules/.bin/esbuild || ! -d node_modules/prosemirror-view ]]; then npm ci --ignore-scripts --no-audit --no-fund; fi
 mode=$(echo "$@" | cut -d' ' -f1)
 bundle="dist/Notetaker.app"
-if [[ "$mode" == test ]]; then bundle=".build/NotetakerTest.app"; set -- -D TESTING Tests/Integration.swift; else set -- -O; fi
+if [[ "$mode" == test ]]; then bundle=".build/NotetakerTest.app"; set -- -D TESTING Tests/Integration.swift Tests/Features.swift; else set -- -O; fi
 work="$(mktemp -d "$PWD/.build/bundle.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 app="$work/Notetaker.app"

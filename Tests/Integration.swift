@@ -13,8 +13,9 @@ extension App {
     let checkThemes = ProcessInfo.processInfo.environment["NOTE_THEME_TEST"] == "1"
     let checkLong = ProcessInfo.processInfo.environment["NOTE_LONG"] == "1"
     let checkDocument = ProcessInfo.processInfo.environment["NOTE_DOCUMENT"] == "1"
+    let feature = ProcessInfo.processInfo.environment["NOTE_FEATURE"]
     guard let directory = ProcessInfo.processInfo.environment["NOTE_TEST"],
-      checkThemes || checkWorkspace || checkLong || checkDocument
+      checkThemes || checkWorkspace || checkLong || checkDocument || feature != nil
         || ProcessInfo.processInfo.environment["NOTE_AUDIO"] != nil
     else { exit(2) }
     let target = URL(fileURLWithPath: directory)
@@ -40,7 +41,7 @@ extension App {
         try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
         if !checkLong
           && (ProcessInfo.processInfo.environment["NOTE_SUB"] == "1" || checkThemes
-            || checkWorkspace || checkDocument)
+            || checkWorkspace || checkDocument || feature != nil)
         {
           try Account().store(key: "", remove: false)
         } else {
@@ -48,6 +49,12 @@ extension App {
         }
         await wait(1600)
         print(try await js("document.title"))
+        if let feature {
+          guard let window = web.window else { throw Problem("Missing window") }
+          window.setContentSize(NSSize(width: 1240, height: 845))
+          try await testFeature(feature, target: target, shot: shot)
+          exit(0)
+        }
         if checkDocument {
           guard let window = web.window else { throw Problem("Missing window") }
           window.setContentSize(NSSize(width: 1240, height: 845))

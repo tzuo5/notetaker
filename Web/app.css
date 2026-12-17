@@ -695,21 +695,9 @@ button.add {
 
 /* Pinned margin editor and definition popover */
 #editor {
-  position: fixed;
   z-index: 4;
-  right: clamp(18px, 2vw, 34px);
-  top: clamp(95px, 22vh, 225px);
   display: flex;
   flex-direction: column;
-  gap: 13px;
-  width: clamp(294px, calc(100vw - var(--col) - 4vw), 480px);
-  max-height: calc(78vh - 45px);
-  padding: 15px;
-  border-radius: 20px;
-}
-#editor:has(#thread:not(:empty)) {
-  top: calc(var(--header) + 18px);
-  max-height: calc(100vh - var(--header) - 40px);
 }
 #editor > .row {
   margin: -5px -5px -4px 3px;

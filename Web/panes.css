@@ -1,0 +1,336 @@
+/* One shared scroller keeps marginalia anchored. Only the outline has a
+   transcript over its lower edge. The spacer makes its final line reachable. */
+#workpane {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  isolation: isolate;
+  --caption-height: 180px;
+}
+#scroll {
+  scroll-padding-bottom: var(--caption-height);
+}
+#scroll::after {
+  content: "";
+  display: block;
+  height: var(--caption-height);
+  border-left: 1px solid var(--line);
+  margin-left: var(--col);
+}
+#pending.following-line {
+  bottom: var(--caption-height);
+}
+#captions {
+  position: absolute;
+  z-index: 3;
+  inset: auto auto 0 0;
+  width: var(--col);
+  height: var(--caption-height);
+  display: flex;
+  flex-direction: column;
+}
+#captions .strip {
+  flex: none;
+  gap: 7px;
+  padding-inline: var(--gap) var(--inside);
+}
+#captions #lines {
+  height: auto;
+  min-height: 0;
+  flex: 1;
+  padding-right: calc(var(--inside) - 8px);
+}
+#desk #sidebar {
+  width: var(--side);
+}
+.split {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  cursor: col-resize;
+  user-select: none;
+  -webkit-user-select: none;
+  width: 10px;
+  inset: 0 auto 0 calc(var(--col) - 5px);
+  outline: none;
+}
+.split::after,
+.split::before {
+  position: absolute;
+  content: "";
+  background: var(--clay);
+  opacity: 0;
+  transition: opacity 130ms;
+}
+.split::after {
+  inset: 0 4px;
+  border-radius: 2px;
+}
+#noteSplit {
+  background: linear-gradient(
+    to right,
+    transparent 5px,
+    var(--line) 5px,
+    var(--line) 6px,
+    transparent 6px
+  );
+}
+.split::before {
+  inset: calc(50% - 18px) 3px;
+  border-radius: 5px;
+}
+#sideSplit {
+  left: calc(var(--side) - 5px);
+  z-index: 7;
+}
+#sidebar[hidden] + #sideSplit {
+  display: none;
+}
+#captionSplit {
+  cursor: row-resize;
+  width: auto;
+  height: 10px;
+  inset: -5px 6px auto 0;
+}
+#captionSplit::after {
+  inset: 4px 0;
+}
+#captionSplit::before {
+  inset: 3px calc(50% - 18px);
+}
+@media (hover: hover) {
+  .split:hover::after {
+    opacity: 0.6;
+  }
+  .split:hover::before {
+    opacity: 1;
+  }
+}
+.split:focus-visible::after,
+.split:active::after,
+.split:focus-visible::before,
+.split:active::before {
+  opacity: 1;
+}
+body[data-resizing] * {
+  cursor: col-resize !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+body[data-resizing="caption"] * {
+  cursor: row-resize !important;
+}
+
+/* A short private note is a pinned composer. Once a conversation starts its
+   history uses the entire right rail, including the area beside the captions. */
+#workpane #editor {
+  position: absolute;
+  inset: auto 0 0 var(--col);
+  width: auto;
+  max-height: 100%;
+  gap: 12px;
+  background: var(--rail);
+  padding: 14px clamp(12px, 1.7vw, 26px) 16px;
+  border-radius: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  box-shadow: 0 -8px 16px light-dark(#2c251606, #0000000b);
+}
+#workpane #editor:has(#thread:not(:empty)) {
+  inset: 0 0 0 var(--col);
+  box-shadow: none;
+  padding-top: 0;
+}
+#workpane #editor:has(#thread:not(:empty)) > .row {
+  margin: 0 calc(-1 * var(--margin-pad)) 0;
+  padding: 0 var(--margin-pad);
+  height: 44px;
+  flex: none;
+  border-bottom: 1px solid var(--line);
+}
+#workpane #editor {
+  --margin-pad: clamp(12px, 1.7vw, 26px);
+}
+#editorTitle {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#thread {
+  flex: 1;
+  min-height: 40px;
+}
+#thread .mine {
+  background: var(--tint);
+}
+#quote {
+  margin: 0;
+  max-height: min(20%, 135px);
+}
+#editor .composer {
+  flex: none;
+}
+#editor #draft {
+  max-height: min(18vh, 170px);
+}
+#page.compact-margin #editor {
+  --margin-pad: 10px;
+  padding-inline: 10px;
+}
+.compact-margin #draftHint {
+  display: none;
+}
+.compact-margin .grid > div + div {
+  padding-inline: 14px;
+}
+.compact-margin #allnotes {
+  margin-right: -7px;
+  padding-inline: 4px;
+}
+.compact-margin #editor .row {
+  gap: 4px;
+}
+.compact-margin #editor .composer button {
+  padding-inline: 8px;
+}
+.compact-outline .columnheads > div:first-child {
+  gap: 3px;
+}
+.compact-outline #progress {
+  display: none;
+}
+.compact-outline #captions .strip {
+  padding-inline: 14px;
+  gap: 5px;
+}
+.compact-outline #duration {
+  display: none;
+}
+.tiny-outline .columnheads .small {
+  font-size: 12px;
+  padding-inline: 4px;
+  gap: 4px;
+}
+.tiny-outline #cardCount,
+.tiny-outline #contents i:last-child,
+.tiny-outline #captions .strip > i {
+  display: none;
+}
+.tiny-outline #captions .small {
+  padding-inline: 5px;
+}
+.tiny-outline #captions .strip {
+  font-size: 13px;
+  gap: 2px;
+}
+@media (max-height: 600px) {
+  #workpane #editor {
+    gap: 6px;
+    padding-block: 8px;
+  }
+  #workpane #editor:has(#thread:not(:empty)) > .row {
+    height: 34px;
+  }
+  #editor #draft {
+    min-height: 40px;
+    height: 48px;
+    max-height: 13vh;
+  }
+  #editor .composer {
+    padding: 4px;
+  }
+  #quote {
+    max-height: 48px;
+  }
+}
+
+/* Transcript controls stay in the same strip while the rows stream. */
+.caption-mode {
+  display: flex;
+  align-items: center;
+  position: relative;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.2;
+  font-weight: 500;
+  border-radius: 7px;
+}
+.caption-mode select {
+  appearance: none;
+  background: transparent;
+  padding: 6px 19px 6px 26px;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  min-height: 30px;
+}
+.caption-mode i {
+  position: absolute;
+  pointer-events: none;
+  left: 6px;
+}
+.caption-mode i:last-child {
+  left: auto;
+  right: 4px;
+}
+.caption-mode i svg {
+  width: 15px;
+  height: 15px;
+}
+.caption-mode i:last-child svg {
+  width: 13px;
+  height: 13px;
+}
+@media (hover: hover) {
+  .caption-mode:hover {
+    background: var(--hover);
+  }
+}
+.tiny-outline .caption-mode i:first-child {
+  display: none;
+}
+.tiny-outline .caption-mode select {
+  padding-left: 5px;
+}
+.words .original,
+.words .translation {
+  display: block;
+}
+.words .translation {
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 1.65;
+  margin-top: 2px;
+}
+.caption:has(.translation) .words {
+  padding-block: 6px;
+}
+#lines[data-display="both"] .words.translated .original {
+  font-size: 13px;
+  color: var(--sub);
+}
+#lines[data-display="target"] .words.translated .original,
+#lines[data-display="source"] .translation {
+  display: none;
+}
+#lines[data-display="target"] .translation {
+  margin-top: 0;
+}
+.words .translation.unavailable {
+  color: var(--sub);
+  font-size: 12px;
+}
+#provisional .translation {
+  color: var(--brand);
+}
+.translation-field .row {
+  margin-top: 4px;
+  justify-content: space-between;
+}
+.translation-field .hint {
+  font-size: 12px;
+  font-weight: 400;
+}
