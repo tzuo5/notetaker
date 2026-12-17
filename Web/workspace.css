@@ -48,6 +48,23 @@ header {
 }
 .side-head {
   padding-left: 9px;
+  border-radius: 8px;
+}
+.root-hint {
+  display: none;
+  color: var(--brand);
+  font-size: 12px;
+}
+.moving-folder .root-hint {
+  display: inline;
+}
+.moving-folder #newFolder {
+  display: none;
+}
+.moving-folder .side-head {
+  min-height: 34px;
+  padding-right: 9px;
+  box-shadow: inset 0 0 0 1px var(--edge);
 }
 .side-head b {
   font-size: 15px;
@@ -92,12 +109,37 @@ header {
   overscroll-behavior: contain;
 }
 .folder {
+  --offset: min(36%, calc(var(--depth) * 17px));
+  position: relative;
   margin-bottom: 9px;
-  border-radius: 9px;
 }
-.folder.dropping {
+.folder:has(> .folder-head [aria-expanded="true"])::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--offset) + 11px);
+  top: 32px;
+  bottom: 5px;
+  width: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.folder .folder {
+  margin-bottom: 2px;
+}
+.folder > .folder-head {
+  margin-left: var(--offset);
+}
+.folder > .file-row,
+.folder > .empty-folder {
+  margin-left: min(36%, calc(var(--offset) + 13px));
+}
+.folder > .folder-head.dropping,
+.moving-folder .side-head.dropping {
   background: var(--tint);
   box-shadow: inset 0 0 0 1px var(--clay);
+}
+.folder-head.dropping :is(.tree-name, i) {
+  color: var(--brand);
 }
 .tree-row {
   display: flex;

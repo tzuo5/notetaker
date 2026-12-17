@@ -28,6 +28,7 @@
     <script src="illustration.js" defer></script>
     <script src="gallery.js" defer></script>
     <script src="attachments.js" defer></script>
+    <script src="folders.js" defer></script>
     <script src="workspace.js" defer></script>
     <script src="document.js" defer></script>
     <script src="app.js" defer></script>
@@ -84,9 +85,10 @@
     <div id="desk">
       <button id="shade" aria-label="关闭笔记库" hidden></button>
       <aside id="sidebar" aria-label="笔记库">
-        <div class="side-head row">
+        <div class="side-head row" id="folderRoot">
           <b>笔记库</b>
           <div class="grow"></div>
+          <span class="root-hint">移到顶层</span>
           <button
             class="icon-button"
             id="newFolder"
@@ -100,8 +102,8 @@
           ><i data-i="search"></i
           ><input
             type="search"
-            placeholder="搜索笔记"
-            aria-label="搜索笔记"
+            placeholder="搜索笔记或文件夹"
+            aria-label="搜索笔记或文件夹"
             id="findNote"
         /></label>
         <nav id="tree" aria-label="文件夹和笔记"></nav>

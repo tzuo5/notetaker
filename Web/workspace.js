@@ -45,8 +45,41 @@ const Workspace = (() => {
     row.append(...items);
     panel.append(row);
   }
-  function folderDialog(folder) {
-    const panel = dialog(folder ? "管理文件夹" : "新建文件夹");
+  function destinations(label, current, editingFolder) {
+    const field = mk("label", "field", label);
+    const select = mk("select");
+    const folderMode = editingFolder !== undefined;
+    select.id = folderMode ? "folderParent" : "destination";
+    select.add(new Option(folderMode ? "笔记库顶层" : "未归档", ""));
+    function option(node) {
+      if (!node.folder || node.folder.id === editingFolder) return;
+      select.add(new Option(node.path, node.folder.id));
+      node.children.forEach(option);
+    }
+    Folders.tree(shelf).forEach(option);
+    select.value = current || "";
+    field.append(select);
+    return { field, select };
+  }
+  async function changeFolders(edit) {
+    const before = structuredClone(shelf);
+    try {
+      edit(shelf);
+      $("findNote").value = "";
+      searchClosed.clear();
+      await syncShelf();
+      return true;
+    } catch (error) {
+      shelf = before;
+      renderTree();
+      toast(error);
+      return false;
+    }
+  }
+  function folderDialog(folder, parent = folder?.parent) {
+    const panel = dialog(
+      folder ? "管理文件夹" : parent ? "新建子文件夹" : "新建文件夹",
+    );
     const label = mk("label", "field", "名称"),
       input = mk("input");
     input.value = folder?.name || "";
@@ -54,39 +87,54 @@ const Workspace = (() => {
     input.maxLength = 60;
     input.id = "folderName";
     label.append(input);
-    panel.append(label);
+    const { field, select } = destinations(
+      "上级文件夹",
+      parent,
+      folder?.id || "",
+    );
+    panel.append(label, field);
     async function submit() {
       const name = input.value.trim();
       if (!name) return input.focus();
-      if (shelf.folders.some((f) => f !== folder && f.name === name))
-        return toast("已有同名文件夹");
-      if (folder) folder.name = name;
-      else shelf.folders.push({ id: uid(), name });
-      $("findNote").value = "";
-      await syncShelf();
-      close();
-    }
-    const remove = action(
-      "移除文件夹",
-      async () => {
-        shelf.folders = shelf.folders.filter((f) => f !== folder);
-        for (const [id, dest] of Object.entries(shelf.locations))
-          if (dest === folder.id) delete shelf.locations[id];
-        await syncShelf();
+      const item = { id: folder?.id || uid(), name };
+      if (await changeFolders((s) => Folders.put(s, item, select.value)))
         close();
-      },
-      "danger",
-    );
-    if (folder)
-      panel.append(
-        mk("p", "hint", "移除文件夹后，其中的笔记和录音仍保留在「未归档」。"),
+    }
+    if (folder) {
+      const child = action(
+        "新建子文件夹",
+        () => folderDialog(null, folder.id),
+        "outline",
       );
+      child.prepend(icon("folderPlus"));
+      panel.append(
+        child,
+        mk(
+          "p",
+          "hint",
+          folder.parent
+            ? "移除这个文件夹后，笔记和子文件夹会移到上一级。录音保留。"
+            : "移除这个文件夹后，子文件夹会移到顶层，笔记回到「未归档」。录音保留。",
+        ),
+      );
+    }
     input.onkeydown = (e) => {
       if (e.key === "Enter" && !e.isComposing) submit();
     };
     controls(
       panel,
-      ...(folder ? [remove] : []),
+      ...(folder
+        ? [
+            action(
+              "移除文件夹",
+              async () => {
+                if (await changeFolders((s) => Folders.remove(s, folder)))
+                  close();
+              },
+              "danger",
+            ),
+          ]
+        : []),
       mk("div", "grow"),
       action("取消", close),
       action(folder ? "保存" : "创建", submit, "primary"),
@@ -94,23 +142,13 @@ const Workspace = (() => {
     input.focus();
     input.select();
   }
-  async function move(id, folder) {
-    if (folder) {
-      shelf.locations[id] = folder;
-      shelf.folders.find((x) => x.id === folder).closed = false;
-    } else delete shelf.locations[id];
-    await syncShelf();
-  }
   function manage(entry) {
     const panel = dialog("管理笔记");
-    const label = mk("label", "field", "移到文件夹"),
-      select = mk("select");
-    select.id = "destination";
-    select.add(new Option("未归档", ""));
-    shelf.folders.forEach((f) => select.add(new Option(f.name, f.id)));
-    select.value = shelf.locations[entry.id] || "";
-    label.append(select);
-    panel.append(mk("b", "", entry.title || "未命名课堂"), label);
+    const { field, select } = destinations(
+      "移到文件夹",
+      shelf.locations[entry.id],
+    );
+    panel.append(mk("b", "", entry.title || "未命名课堂"), field);
     controls(
       panel,
       action(
@@ -142,8 +180,12 @@ const Workspace = (() => {
       action(
         "移动",
         async () => {
-          await move(entry.id, select.value);
-          close();
+          if (
+            await changeFolders((s) =>
+              Folders.moveNote(s, entry.id, select.value),
+            )
+          )
+            close();
         },
         "primary",
       ),
@@ -156,24 +198,91 @@ const Workspace = (() => {
     const note = id === "sample" ? example() : await mac("load", { id });
     display(note);
   }
+  let drag, highlighted;
+  function highlightTarget(target) {
+    if (highlighted === target) return;
+    highlighted?.classList.remove("dropping");
+    highlighted = target;
+    highlighted?.classList.add("dropping");
+  }
+  function endDrag() {
+    highlightTarget(null);
+    drag = null;
+    $("sidebar").classList.remove("moving-folder");
+  }
+  function draggable(row, id, folder = false) {
+    row.draggable = true;
+    row.ondragstart = (e) => {
+      const type = folder
+        ? "application/x-notetaker-folder"
+        : "application/x-notetaker";
+      e.dataTransfer.setData(type, id);
+      e.dataTransfer.effectAllowed = "move";
+      drag = { id, type, folder };
+      $("sidebar").classList.toggle(
+        "moving-folder",
+        folder && !!row.closest(".folder .folder"),
+      );
+    };
+    row.ondragend = endDrag;
+  }
+  function setupDrops() {
+    const side = $("sidebar");
+    // Resolve only the closest group. A drop inside a child must never
+    // bubble into a second move by the parent.
+    function target(e) {
+      if (!drag || !e.dataTransfer.types.includes(drag.type)) return;
+      const group = e.target.closest(".folder");
+      const root = e.target.closest("#folderRoot");
+      const id = group?.dataset.folder || "";
+      if (drag.folder) {
+        const item = shelf.folders.find((f) => f.id === drag.id);
+        if (
+          !item ||
+          (!id && !root) ||
+          (item.parent || "") === id ||
+          !Folders.canMove(shelf, item, id)
+        )
+          return;
+      } else if (!group) return;
+      return { id, head: root || group.firstElementChild };
+    }
+    side.ondragover = (e) => {
+      const dest = target(e);
+      highlightTarget(dest?.head);
+      if (!dest) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+    };
+    side.ondragleave = (e) => {
+      if (!side.contains(e.relatedTarget)) highlightTarget(null);
+    };
+    side.ondrop = (e) => {
+      if (!drag) return;
+      const dest = target(e);
+      const source = drag;
+      endDrag();
+      e.preventDefault();
+      if (!dest || e.dataTransfer.getData(source.type) !== source.id) return;
+      if (source.folder) {
+        const item = shelf.folders.find((f) => f.id === source.id);
+        changeFolders((s) => Folders.put(s, item, dest.id));
+      } else if (entries.some((x) => x.id === source.id))
+        changeFolders((s) => Folders.moveNote(s, source.id, dest.id));
+    };
+  }
   function renderTree() {
     if (!shelf || !doc) return;
     const tree = $("tree"),
       top = tree.scrollTop;
     const query = $("findNote").value.trim().toLowerCase();
     tree.replaceChildren();
-    function group(folder) {
-      const id = folder?.id || "",
-        name = folder?.name || "未归档";
+    function renderGroup(node, depth) {
+      const { folder, name, count, items, children, path } = node;
+      const id = folder?.id || "";
       const group = mk("section", "folder");
-      const groupItems = entries.filter(
-        (x) =>
-          (shelf.locations[x.id] || "") === id &&
-          (!query ||
-            (x.title || "").toLowerCase().includes(query) ||
-            name.toLowerCase().includes(query)),
-      );
-      if (query && !groupItems.length) return;
+      group.dataset.folder = id;
+      group.style.setProperty("--depth", depth);
       const head = mk("div", "tree-row folder-head");
       const folded = query
         ? searchClosed.has(id)
@@ -198,39 +307,28 @@ const Workspace = (() => {
         icon(folded ? "right" : "down"),
         icon(folder ? "folder" : "tray"),
         mk("span", "tree-name", name),
-        mk("span", "count", String(groupItems.length)),
+        mk("span", "count", String(count)),
       );
+      open.title = path;
       open.setAttribute("aria-expanded", String(!folded));
       head.append(open);
-      if (folder)
-        head.append(more("管理文件夹 " + name, () => folderDialog(folder)));
+      if (folder) {
+        draggable(head, id, true);
+        head.append(more("管理文件夹 " + path, () => folderDialog(folder)));
+      }
       group.append(head);
-      group.ondragover = (e) => {
-        if (e.dataTransfer.types.includes("application/x-notetaker")) {
-          e.preventDefault();
-          group.classList.add("dropping");
-        }
-      };
-      group.ondragleave = (e) => {
-        if (!group.contains(e.relatedTarget))
-          group.classList.remove("dropping");
-      };
-      group.ondrop = (e) => {
-        e.preventDefault();
-        group.classList.remove("dropping");
-        const source = e.dataTransfer.getData("application/x-notetaker");
-        if (entries.some((x) => x.id === source)) move(source, id);
-      };
       if (!folded) {
-        if (!groupItems.length)
+        for (const child of children)
+          group.append(renderGroup(child, depth + 1));
+        if (!items.length && !children.length)
           group.append(
             mk(
               "p",
               "empty-folder",
-              folder ? "拖入笔记以归档" : "录音或导入后在此查看",
+              folder ? "拖入笔记或文件夹" : "录音或导入后在此查看",
             ),
           );
-        for (const entry of groupItems) {
+        for (const entry of items) {
           const row = mk("div", "tree-row file-row");
           const title = entry.title || "未命名课堂";
           const link = action("", () => openNote(entry.id), "tree-item");
@@ -238,11 +336,7 @@ const Workspace = (() => {
           link.append(icon("file"), mk("span", "tree-name", title));
           link.dataset.id = entry.id;
           if (doc.id === entry.id) link.setAttribute("aria-current", "page");
-          row.draggable = true;
-          row.ondragstart = (e) => {
-            e.dataTransfer.setData("application/x-notetaker", entry.id);
-            e.dataTransfer.effectAllowed = "move";
-          };
+          draggable(row, entry.id);
           row.append(
             link,
             more("移动或移除 " + title, () => manage(entry)),
@@ -250,10 +344,10 @@ const Workspace = (() => {
           group.append(row);
         }
       }
-      tree.append(group);
+      return group;
     }
-    shelf.folders.forEach(group);
-    group(null);
+    for (const node of Folders.tree(shelf, entries, query))
+      tree.append(renderGroup(node, 0));
     if (!tree.childElementCount)
       tree.append(mk("p", "empty-folder", "没有匹配的笔记"));
     $("sample").setAttribute("aria-current", isDemo() ? "page" : "false");
@@ -293,6 +387,8 @@ const Workspace = (() => {
   function init(info) {
     entries = info.library.slice();
     shelf = { folders: [], locations: {}, ...info.shelf };
+    Folders.restore(shelf);
+    setupDrops();
     scale(info.zoom);
     showSide(!narrow.matches && !shelf.hidden);
     Panes.init(shelf.layout, preference);

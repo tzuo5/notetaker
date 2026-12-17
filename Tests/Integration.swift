@@ -360,6 +360,18 @@ extension App {
           }
           web.draggingEnded(drag)
           print("FOLDERS OK")
+          let folders = try String(contentsOfFile: "Tests/folders.js", encoding: .utf8)
+          let nested = try await web.callAsyncJavaScript(
+            "return await (" + folders + ")()", arguments: [:], in: nil, contentWorld: .page)
+          web.draggingEnded(drag)
+          guard nested as? String == "ok" else { throw Problem("Nested folder test failed") }
+          web.reload()
+          await wait(1200)
+          try await check(
+            "document.querySelector('#tree .folder .folder .folder .file-row [aria-current=page]')?.dataset.id === '\(identifier)'"
+          )
+          try await shot("folders")
+          print("NESTED FOLDERS, MOVE, SEARCH AND REOPEN OK")
           try await run(
             """
               const lecture=sample();
