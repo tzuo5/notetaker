@@ -180,6 +180,14 @@ extension App {
             "document.querySelector('.folder:first-child .file-row [aria-current=page]')")
           try await run(
             """
+            $('findNote').value='物理学';$('findNote').oninput();
+            document.querySelector('.folder-head .tree-item').click()
+            """)
+          try await check("!document.querySelector('.file-row')")
+          try await run("$('findNote').value='';$('findNote').oninput()")
+          try await check("document.querySelector('.folder:first-child .file-row')")
+          try await run(
+            """
               const active=Workspace.editing(doc.blocks[0]);
               const start=active.view.state.doc.child(0).nodeSize+1;
             """)
@@ -194,10 +202,12 @@ extension App {
           guard let coords = bounds as? [Double], coords.count == 3 else {
             throw Problem("Missing text position")
           }
-          @MainActor func mouse(_ kind: NSEvent.EventType, at x: Double, extend: Bool = false)
+          @MainActor func mouse(
+            _ kind: NSEvent.EventType, at x: Double, y: Double? = nil, extend: Bool = false
+          )
             async throws
           {
-            let point = NSPoint(x: x, y: web.bounds.height - coords[2])
+            let point = NSPoint(x: x, y: web.bounds.height - (y ?? coords[2]))
             guard
               let event = NSEvent.mouseEvent(
                 with: kind, location: point, modifierFlags: extend ? [.shift] : [],
@@ -283,6 +293,36 @@ extension App {
           try await check(
             "!note.anchor && note.quote==='已知初速度' && document.querySelector('.excerpt').textContent.includes(note.quote)"
           )
+          // Exercise the actual WebKit hit target, then allow a DOM observation
+          // cycle to complete. Previously only the arrow remained collapsed.
+          try await run(
+            """
+            const firstBlock = doc.blocks[0];
+            firstBlock.lines.splice(1,0,{id:'example',md:'### 例题',source:0});
+            Paper.sync(firstBlock);paint(firstBlock);Manuscript.layout();$('scroll').scrollTop=0
+            """)
+          for expanded in [false, true] {
+            let center = try await web.evaluateJavaScript(
+              """
+              (() => {
+                const r = document.querySelector('#row-a .fold-inline').getBoundingClientRect();
+                return [r.left+r.width/2,r.top+r.height/2];
+              })()
+              """)
+            guard let xy = center as? [Double], xy.count == 2 else {
+              throw Problem("Missing fold control")
+            }
+            try await mouse(.leftMouseDown, at: xy[0], y: xy[1])
+            try await mouse(.leftMouseUp, at: xy[0], y: xy[1])
+            await wait(350)
+            try await check(
+              """
+              document.querySelector('#row-a .fold-inline').ariaExpanded === '\(expanded)' &&
+              !!document.querySelector('#row-a .point').offsetHeight === \(expanded) &&
+              !!document.querySelector('#side-a .note').offsetHeight === \(expanded)
+              """)
+          }
+          print("NATIVE NESTED HEADING AND MARGIN FOLD OK")
           try await run(
             "document.querySelector('.folder-head .more').click();$('folderName').value='物理';document.querySelector('#panel .primary').click()"
           )

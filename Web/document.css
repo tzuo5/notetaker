@@ -110,6 +110,26 @@
 .chapter-title:focus {
   outline: none;
 }
+.paper [data-section-number]::before,
+.toc-number {
+  color: var(--brand);
+  font:
+    600 0.86em/1.2 -apple-system,
+    BlinkMacSystemFont,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+}
+.paper [data-section-number]::before {
+  content: attr(data-section-number);
+  margin-right: 0.55em;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.toc-number {
+  margin-right: 0.25em;
+}
 .paper .block + .block {
   border-top: none;
 }
@@ -295,13 +315,12 @@
 .paper .chapter:first-child .fold-title {
   top: 32px;
 }
-.paper .fold-title i svg {
+.paper :is(.fold-title, .fold-inline) i svg {
   width: 16px;
   height: 16px;
   stroke-width: 1.75;
 }
-.paper .fold-title[aria-expanded="false"] svg,
-.paper .fold-inline[aria-expanded="false"] {
+.paper :is(.fold-title, .fold-inline)[aria-expanded="false"] svg {
   transform: rotate(-90deg);
 }
 .paper .fold-inline {
@@ -311,7 +330,6 @@
   line-height: 1;
 }
 .paper .rolled-line,
-.paper .rolled .extras,
 .paper .rolled div[id^="side-"] > * {
   display: none;
 }

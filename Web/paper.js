@@ -31,10 +31,53 @@ const Paper = (() => {
     edits: [],
     history: [],
   });
+  function headingLevel(line) {
+    if (line.node && line.node.type !== "heading") return 0;
+    return line.md.match(/^(#{1,6})\s+/)?.[1].length || 0;
+  }
+  // Derive both numbering and fold boundaries from the same hierarchy. Never
+  // serialize numbers into editable text, caption anchors or the model prompt.
+  function outline(d) {
+    const chapters = new Map(),
+      blocks = new Map();
+    for (const [index, c] of d.book.chapters.entries()) {
+      const root = { number: String(index + 1), count: 0 };
+      chapters.set(c.id, root.number);
+      for (const b of d.blocks) {
+        if (b.chapter !== c.id) continue;
+        const rows = new Map(),
+          stack = [],
+          folded = new Set(b.folded);
+        blocks.set(b.id, rows);
+        for (const line of b.lines) {
+          const level = headingLevel(line);
+          // A skipped Markdown level attaches to the nearest actual parent.
+          if (level)
+            while (stack.length && stack.at(-1).level >= level) stack.pop();
+          const info = {
+            parents: stack.map((p) => p.id),
+            hidden: stack.some((p) => folded.has(p.id)),
+            closed: !!level && folded.has(line.id),
+          };
+          if (level) {
+            const parent = stack.at(-1) || root;
+            info.number = parent.number + "." + ++parent.count;
+            stack.push({ id: line.id, level, number: info.number, count: 0 });
+          }
+          rows.set(line.id, info);
+        }
+      }
+    }
+    return { chapters, blocks };
+  }
   function sync(b) {
     const heading = b.lines[0]?.md.match(/^#{1,6}\s+(.*)/);
     b.title = heading ? heading[1] : "";
     b.points = b.lines.slice(heading ? 1 : 0).map((l) => l.md);
+    if (b.folded?.length)
+      b.folded = b.folded.filter((id) =>
+        b.lines.some((l) => l.id === id && headingLevel(l)),
+      );
   }
   function heading(d, value, createIfMissing = true) {
     const chapters = d.book.chapters,
@@ -256,6 +299,7 @@ const Paper = (() => {
       }
     }
     other.lines.push(...b.lines.slice(retain ? 0 : 1));
+    if (b.folded?.length) other.folded = [...(other.folded || []), ...b.folded];
     for (const c of d.captions)
       if (c.block === b.id) {
         c.block = other.id;
@@ -489,6 +533,15 @@ const Paper = (() => {
       )
         continue;
       const updated = [b.lines[0]];
+      // A title is not an identity. A review can rename or reorder two groups
+      // called "Example". Prefer the same first child, and reuse each ID once.
+      const available = new Map();
+      const byFirst = new Map();
+      for (const [i, l] of b.lines.entries()) {
+        if (!l.autoHeading) continue;
+        available.set(l.id, l);
+        byFirst.set(b.lines[i + 1]?.id, l.id);
+      }
       for (const g of groups) {
         if (!g.lines?.length) continue;
         const lines = g.lines.map((id) => body.find((l) => l.id === id));
@@ -499,14 +552,17 @@ const Paper = (() => {
           !lines[0].md.startsWith("#")
         ) {
           const md = "### " + title(g.heading);
-          updated.push(
-            b.lines.find((l) => l.autoHeading && l.md === md) || {
-              id: next(d, "l"),
-              md,
-              autoHeading: true,
-              source: lines[0].source,
-            },
-          );
+          const match =
+            available.get(byFirst.get(lines[0].id)) ||
+            [...available.values()].find((l) => l.md === md);
+          if (match) available.delete(match.id);
+          updated.push({
+            ...match,
+            id: match?.id || next(d, "l"),
+            md,
+            autoHeading: true,
+            source: lines[0].source,
+          });
         }
         updated.push(...lines);
       }
@@ -518,12 +574,9 @@ const Paper = (() => {
         )
       )
         continue;
-      const removed = new Set(
-        b.lines.filter((l) => !updated.includes(l)).map((l) => l.id),
-      );
-      if (removed.size) {
+      if (available.size) {
         for (const c of d.captions) {
-          if (c.block === b.id && removed.has(c.line)) c.line = updated[0].id;
+          if (c.block === b.id && available.has(c.line)) c.line = updated[0].id;
         }
       }
       b.lines = updated;
@@ -729,6 +782,8 @@ const Paper = (() => {
   }
   return {
     create,
+    headingLevel,
+    outline,
     context,
     planRequest,
     forecast,

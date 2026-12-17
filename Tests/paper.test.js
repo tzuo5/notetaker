@@ -18,6 +18,64 @@ const add = (d, chapter, topic, md, extra = {}) =>
     { updates: [{ chapter, topic, write: [{ md }], ...extra }] },
     d.book.cursor + 1,
   );
+test("heading numbers follow generated structure, including moves and skipped levels", () => {
+  const d = course();
+  add(d, "Guide", "Schedule", "1. Submit by Friday");
+  add(d, "Content", "32 位寻址", "### Registers");
+  for (const md of ["### Memory", "### Bus", "##### Pins", "### Examples"])
+    add(d, "Content", "32 位寻址", md);
+  add(d, "Content", "3.3 V", "A paragraph");
+  const [guide, cpu, voltage] = d.blocks;
+  const numbers = (b) =>
+    [...Paper.outline(d).blocks.get(b.id).values()].map((r) => r.number);
+  const before = JSON.stringify(d);
+  assert.deepEqual(numbers(guide), ["1.1", undefined]);
+  assert.deepEqual(numbers(cpu), [
+    "2.1",
+    "2.1.1",
+    "2.1.2",
+    "2.1.3",
+    "2.1.3.1",
+    "2.1.4",
+  ]);
+  assert.deepEqual(numbers(voltage), ["2.2", undefined]);
+  assert.equal(JSON.stringify(d), before);
+  cpu.folded = [cpu.lines[3].id];
+  Paper.apply(
+    d,
+    { updates: [], organize: [{ id: cpu.id, after: voltage.id }] },
+    9,
+  );
+  assert.equal(numbers(cpu)[3], "2.2.3");
+  assert.equal(numbers(voltage)[0], "2.1");
+  const rows = Paper.outline(d).blocks.get(cpu.id);
+  assert.equal(rows.get(cpu.lines[4].id).hidden, true);
+  assert.equal(rows.get(cpu.lines[5].id).hidden, false);
+  assert.equal(cpu.lines[0].md, "## 32 位寻址");
+  assert.equal(voltage.title, "3.3 V");
+});
+test("repeated group names retain independent fold identities after review", () => {
+  const d = course();
+  for (const line of ["One", "Two", "Three", "Four"])
+    add(d, "Class", "Topic", line);
+  const b = d.blocks[0];
+  const ids = b.lines.slice(1).map((l) => l.id);
+  function group(title) {
+    const groups = [
+      { heading: "Example", lines: ids.slice(0, 2) },
+      { heading: title, lines: ids.slice(2) },
+    ];
+    Paper.review(d, { topics: [{ id: b.id, groups }] }, Paper.reviewRequest(d));
+  }
+  group("Example");
+  const second = b.lines[4].id;
+  b.folded = [second];
+  group("Example");
+  assert.notEqual(b.lines[1].id, b.lines[4].id);
+  group("Renamed");
+  assert.equal(b.lines[4].id, second);
+  assert.equal(Paper.outline(d).blocks.get(b.id).get(ids[3]).hidden, true);
+});
 test("caption windows grow one idea, do not define visible sections", () => {
   const d = course();
   add(d, "Course guide", "Assessment", "- Two tasks");

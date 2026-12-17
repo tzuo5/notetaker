@@ -5,6 +5,7 @@ const Workspace = (() => {
     zoom = 100;
   const narrow = matchMedia("(max-width: 1010px)");
   const editors = new Map();
+  const searchClosed = new Set();
   let selected;
   // User preferences live next to the library, independent of a lecture.
   function preference(key, value) {
@@ -174,11 +175,19 @@ const Workspace = (() => {
       );
       if (query && !groupItems.length) return;
       const head = mk("div", "tree-row folder-head");
-      const folded = !query && (folder ? folder.closed : shelf.closed);
+      const folded = query
+        ? searchClosed.has(id)
+        : folder
+          ? folder.closed
+          : shelf.closed;
       const open = action(
         "",
         () => {
-          if (query) return;
+          if (query) {
+            if (folded) searchClosed.delete(id);
+            else searchClosed.add(id);
+            return renderTree();
+          }
           if (folder) folder.closed = !folded;
           else shelf.closed = !folded;
           syncShelf();
@@ -298,7 +307,10 @@ const Workspace = (() => {
     $("newFolder").onclick = () => folderDialog(null);
     $("shade").onclick = () => showSide(false);
     $("sample").onclick = () => openNote("sample");
-    $("findNote").oninput = renderTree;
+    $("findNote").oninput = () => {
+      searchClosed.clear();
+      renderTree();
+    };
     $("cards").onclick = () => showCards();
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && !$("dialog").open) {
@@ -482,6 +494,7 @@ const Workspace = (() => {
       },
       project: (rows, changed) => Manuscript.project(b, rows, changed),
       fold: (id) => Manuscript.fold(b, id),
+      foldIcon: () => icon("down"),
       focus: () => {
         requestAnimationFrame(() => {
           if (api.view.hasFocus()) showFormat(api);

@@ -93,7 +93,7 @@ function initial(block, transcript) {
     ...(block.points || [transcript]).map((p) => parseLine("paragraph", p)),
   ]);
 }
-function termDecorations(doc, terms, notes, block, options) {
+function termDecorations(doc, terms, notes, block, options, outline, source) {
   const decorations = [];
   const widgets = new Map((options.widgets?.() || []).map((w) => [w.line, w]));
   const seen = new Set();
@@ -103,6 +103,19 @@ function termDecorations(doc, terms, notes, block, options) {
     .sort(([a], [b]) => b.word.length - a.word.length);
   doc.forEach((p, start) => {
     if (block.lines) {
+      // WebKit reports direct DOM edits to ProseMirror. A subsequent redraw
+      // would undo a manually hidden paragraph while leaving the arrow closed.
+      const row = outline?.get(p.attrs.line);
+      const classes = [];
+      if (row?.hidden) classes.push("rolled-line");
+      if (row?.closed) classes.push("closed-heading");
+      if (source === p.attrs.line) classes.push("source-line");
+      if (classes.length || row?.number) {
+        const attrs = {};
+        if (classes.length) attrs.class = classes.join(" ");
+        if (row?.number) attrs["data-section-number"] = row.number;
+        decorations.push(Decoration.node(start, start + p.nodeSize, attrs));
+      }
       if (p.type.name === "heading") seen.clear();
       const l = block.lines.find((l) => l.id === p.attrs.line);
       const widget = widgets.get(p.attrs.line);
@@ -134,7 +147,7 @@ function termDecorations(doc, terms, notes, block, options) {
               btn.className = "fold-inline";
               btn.contentEditable = "false";
               btn.type = "button";
-              btn.textContent = "⌄";
+              btn.append(options.foldIcon());
               btn.title = "折叠或展开标题";
               btn.setAttribute("aria-label", btn.title);
               btn.onmousedown = (e) => e.preventDefault();
@@ -145,7 +158,12 @@ function termDecorations(doc, terms, notes, block, options) {
               };
               return btn;
             },
-            { side: -1, key: "fold-" + p.attrs.line },
+            {
+              side: -1,
+              key: "fold-" + p.attrs.line,
+              stopEvent: () => true,
+              ignoreSelection: true,
+            },
           ),
         );
       }
@@ -230,7 +248,7 @@ export function mount(host, block, options) {
   function run(command) {
     return command(view.state, view.dispatch, view);
   }
-  let press;
+  let press, outline, source;
   const textPosition = (view, event) =>
     view.posAtCoords({ left: event.clientX, top: event.clientY })?.pos;
   const view = new EditorView(host, {
@@ -248,6 +266,8 @@ export function mount(host, block, options) {
         options.notes(),
         block,
         options,
+        outline,
+        source,
       ),
     handlePaste: (v, e) => !!block.lines && pasteMarkdown(schema, v, e),
     handleDOMEvents: {
@@ -433,6 +453,35 @@ export function mount(host, block, options) {
       return true;
     },
     isCurrent: () => rendered === signature(),
+    setOutline(rows) {
+      const previous = outline;
+      outline = rows;
+      // An inline fold button can leave keyboard focus in a hidden paragraph.
+      if (
+        view.hasFocus() &&
+        rows.get(view.state.selection.$head.parent.attrs.line)?.hidden
+      )
+        view.dom.blur();
+      if (
+        previous?.size === rows.size &&
+        [...rows].every(([id, r]) => {
+          const old = previous.get(id);
+          return (
+            old &&
+            old.number === r.number &&
+            old.hidden === r.hidden &&
+            old.closed === r.closed
+          );
+        })
+      )
+        return;
+      api.refresh();
+    },
+    markSource(id) {
+      if (source === id) return;
+      source = id;
+      api.refresh();
+    },
     refresh() {
       if (!view.isDestroyed) view.updateState(view.state);
     },

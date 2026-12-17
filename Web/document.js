@@ -6,6 +6,7 @@ const Manuscript = (() => {
     waitingAt = 0,
     reviewing = false,
     trackLine = false,
+    sourceEditor,
     lastTopic;
   const unread = new Set();
   function clearUnread() {
@@ -17,7 +18,9 @@ const Manuscript = (() => {
   const row = (b) => $("row-" + b.id);
   const chapterRow = (c) => $("chapter-" + c.id);
   const locate = (b, id) =>
-    row(b)?.querySelector('[data-line="' + CSS.escape(id) + '"]');
+    row(b)?.querySelector(
+      '.ProseMirror > [data-line="' + CSS.escape(id) + '"]',
+    );
   const chapterOf = (b) => doc.book.chapters.find((c) => c.id === b.chapter);
   const timeFor = (b, id) =>
     doc.captions[b.lines.find((l) => l.id === id)?.source]?.start ?? b.start;
@@ -27,6 +30,7 @@ const Manuscript = (() => {
     waitingAt = 0;
     reviewing = false;
     trackLine = false;
+    sourceEditor = undefined;
     lastTopic = undefined;
     clearUnread();
     $("pending").classList.remove("following-line");
@@ -70,10 +74,25 @@ const Manuscript = (() => {
       }
     b.edited = true;
     Paper.sync(b);
+    // Ordinary typing only needs to realign this margin. A new peer heading
+    // can also change the numbers of subsequent editors.
+    const structureChanged =
+      prior.length !== b.lines.length ||
+      prior.some(
+        (l, i) =>
+          l.id !== b.lines[i].id ||
+          Paper.headingLevel(l) !== Paper.headingLevel(b.lines[i]),
+      );
+    const titleChanged = b.lines.some(
+      (l) => changed.has(l.id) && Paper.headingLevel(l),
+    );
     requestAnimationFrame(() => {
       if (doc.blocks.includes(b)) {
-        collapsed(b);
-        align(b);
+        if (structureChanged) layout();
+        else {
+          if (titleChanged) collapsed(b);
+          align(b);
+        }
         status();
       }
     });
@@ -86,6 +105,7 @@ const Manuscript = (() => {
     const fold = action(
       "",
       () => {
+        if (mode) setFollow(false, captionFollow);
         c.closed = !c.closed;
         layout();
         save();
@@ -120,23 +140,32 @@ const Manuscript = (() => {
     el.append(body, aside);
     return el;
   }
+  function describeFold(btn, closed, number, name) {
+    btn.setAttribute("aria-expanded", String(!closed));
+    btn.title = btn.ariaLabel =
+      (closed ? "展开" : "折叠") + " · " + number + " " + name;
+  }
   function layout() {
+    const outline = Paper.outline(doc);
     const root = $("outline"),
       want = [];
     for (const c of doc.book.chapters) {
       const title = chapterRow(c) || chapter(c);
       const field = title.querySelector("h1");
       if (document.activeElement !== field) field.textContent = c.title;
-      const btn = title.querySelector("button");
-      btn.setAttribute("aria-expanded", String(!c.closed));
-      btn.title = btn.ariaLabel =
-        (c.closed ? "展开" : "折叠") + " · " + c.title;
+      field.dataset.sectionNumber = outline.chapters.get(c.id);
+      describeFold(
+        title.querySelector("button"),
+        c.closed,
+        field.dataset.sectionNumber,
+        c.title,
+      );
       want.push(title);
       for (const b of doc.blocks.filter((b) => b.chapter === c.id)) {
         const r = row(b);
         if (!r) continue;
         r.hidden = !!c.closed;
-        collapsed(b);
+        collapsed(b, outline.blocks.get(b.id));
         want.push(r);
       }
     }
@@ -150,9 +179,11 @@ const Manuscript = (() => {
       if (root.children[i] !== want[i])
         root.insertBefore(want[i], root.children[i] || null);
     for (const b of doc.blocks) align(b);
-    if ($("toc").matches(":popover-open")) toc();
+    if ($("toc").matches(":popover-open")) toc(outline);
   }
   function fold(b, id = b.lines[0].id) {
+    if (!b.lines.some((l) => l.id === id && Paper.headingLevel(l))) return;
+    if (mode) setFollow(false, captionFollow);
     b.folded ||= [];
     b.folded = b.folded.includes(id)
       ? b.folded.filter((x) => x !== id)
@@ -161,51 +192,58 @@ const Manuscript = (() => {
     align(b);
     save();
   }
-  function collapsed(b) {
+  function collapsed(b, rows = Paper.outline(doc).blocks.get(b.id)) {
     const el = row(b);
-    if (!el || !b.lines) return;
-    let stop = 0;
-    const firstClosed = b.folded?.includes(b.lines[0].id) || false;
+    if (!el || !rows) return;
+    editorFor(b)?.setOutline(rows);
+    const first = rows.get(b.lines[0]?.id);
     const btn = el.querySelector(".fold-title");
     if (btn) {
-      btn.title = btn.ariaLabel =
-        (firstClosed ? "展开" : "折叠") + " · " + titleOf(b);
-      btn.setAttribute("aria-expanded", String(!firstClosed));
+      btn.hidden = !first?.number;
+      if (!btn.hidden)
+        describeFold(btn, first.closed, first.number, titleOf(b));
     }
-    el.classList.toggle("rolled", firstClosed);
-    for (const node of el.querySelectorAll(".ProseMirror > [data-line]")) {
-      const level = node.tagName.match(/^H(\d)$/)?.[1];
-      if (level && +level <= stop) stop = 0;
-      node.classList.toggle("rolled-line", !!stop);
-      const folded = b.folded?.includes(node.dataset.line);
-      node
-        .querySelector(".fold-inline")
-        ?.setAttribute("aria-expanded", String(!folded));
-      if (!stop && folded) stop = Number(level) || 2;
+    // A student can type another ## inside the same editor. It is a sibling.
+    el.classList.toggle(
+      "rolled",
+      !!first?.closed && b.lines.slice(1).every((l) => rows.get(l.id).hidden),
+    );
+    const tail = rows.get(b.lines.at(-1)?.id);
+    $("extras-" + b.id).hidden = !!(tail?.hidden || tail?.closed);
+    for (const toggle of el.querySelectorAll(".fold-inline")) {
+      const node = toggle.closest("[data-line]");
+      const info = rows.get(node.dataset.line);
+      if (info)
+        describeFold(toggle, info.closed, info.number, node.textContent);
     }
     for (const fig of el.querySelectorAll(".gallery[data-photo-line]")) {
-      const l = locate(b, fig.dataset.photoLine);
-      fig.classList.toggle(
-        "rolled-line",
-        !!l?.classList.contains("rolled-line") ||
-          !!b.folded?.includes(fig.dataset.photoLine),
-      );
+      const info = rows.get(fig.dataset.photoLine);
+      fig.classList.toggle("rolled-line", !!(info?.hidden || info?.closed));
     }
+  }
+  function markSource(b, line) {
+    const api = editorFor(b);
+    if (api !== sourceEditor) sourceEditor?.markSource();
+    sourceEditor = api;
+    api?.markSource(line);
+    return line && locate(b, line);
   }
   function reveal(b, line) {
     const c = chapterOf(b);
     if (!c) return;
-    if (c.closed || b.folded?.length) {
+    const id = line || b.lines[0]?.id;
+    const path =
+      b.folded?.length && Paper.outline(doc).blocks.get(b.id)?.get(id);
+    if (c.closed || path?.hidden || path?.closed) {
       c.closed = false;
-      b.folded = [];
+      if (path)
+        b.folded = b.folded.filter(
+          (x) => x !== id && !path.parents.includes(x),
+        );
       layout();
       save();
     }
-    const target = line && locate(b, line);
-    for (const n of document.querySelectorAll(".source-line"))
-      n.classList.remove("source-line");
-    target?.classList.add("source-line");
-    return target;
+    return markSource(b, line);
   }
   function tools(b, body, head) {
     const foldBtn = action("", () => fold(b), "fold-title");
@@ -276,16 +314,17 @@ const Manuscript = (() => {
     for (const note of side.querySelectorAll("button.note")) {
       note.style.marginTop = "";
       const anchor = locate(b, note.dataset.line || "");
-      if (!anchor?.offsetHeight) continue;
+      note.hidden = !!anchor?.matches(".rolled-line, .closed-heading");
+      if (note.hidden || !anchor?.offsetHeight) continue;
       const target = anchor.getBoundingClientRect().top - origin;
       const delta = target - (note.getBoundingClientRect().top - origin);
       if (delta > 0) note.style.marginTop = delta + "px";
     }
   }
-  function toc() {
+  function toc(outline = doc.book && Paper.outline(doc)) {
     const box = $("toc"),
       bar = $("contents").getBoundingClientRect();
-    const entry = (label, level, fn) => {
+    const entry = (label, level, fn, number) => {
       const item = action(
         label,
         () => {
@@ -294,7 +333,8 @@ const Manuscript = (() => {
         },
         "toc-link toc-" + Math.min(level, 4),
       );
-      item.title = label;
+      if (number) item.prepend(mk("span", "toc-number", number + " "));
+      item.title = item.textContent;
       box.append(item);
     };
     box.style.left =
@@ -306,25 +346,37 @@ const Manuscript = (() => {
       for (const b of doc.blocks) entry(titleOf(b), 2, () => jump(b));
     else
       for (const c of doc.book.chapters) {
-        entry(c.title, 1, () => {
-          c.closed = false;
-          layout();
-          setFollow(false, captionFollow);
-          $("scroll").scrollTop = chapterRow(c).offsetTop;
-          save();
-        });
+        entry(
+          c.title,
+          1,
+          () => {
+            c.closed = false;
+            layout();
+            setFollow(false, captionFollow);
+            $("scroll").scrollTop = chapterRow(c).offsetTop;
+            save();
+          },
+          outline.chapters.get(c.id),
+        );
         for (const b of doc.blocks.filter((b) => b.chapter === c.id)) {
           for (const l of b.lines) {
-            const m = l.md.match(/^(#{1,6})\s+(.+)/);
-            if (!m) continue;
-            entry(m[2].replace(/\*\*|__/g, ""), m[1].length, () => {
-              setFollow(false, captionFollow);
-              const target = reveal(b, l.id) || row(b);
-              $("scroll").scrollTop +=
-                target.getBoundingClientRect().top -
-                $("scroll").getBoundingClientRect().top -
-                10;
-            });
+            const number = outline.blocks.get(b.id).get(l.id).number;
+            if (!number) continue;
+            const label =
+              l.md.replace(/^#{1,6}\s+|\*\*|__/g, "") || "未命名小节";
+            entry(
+              label,
+              number.split(".").length,
+              () => {
+                setFollow(false, captionFollow);
+                const target = reveal(b, l.id) || row(b);
+                $("scroll").scrollTop +=
+                  target.getBoundingClientRect().top -
+                  $("scroll").getBoundingClientRect().top -
+                  10;
+              },
+              number,
+            );
           }
         }
       }
@@ -591,13 +643,10 @@ const Manuscript = (() => {
     const dest = Paper.recent(doc);
     if (!dest) return false;
     const { block, line } = dest;
-    const target = explicit ? reveal(block, line.id) : locate(block, line.id);
+    let target = explicit ? reveal(block, line.id) : locate(block, line.id);
     if (!target || !target.getClientRects().length) return true;
     const previous = $("outline").querySelector(".source-line");
-    if (previous && previous !== target) {
-      previous.classList.remove("source-line");
-      target.classList.add("source-line");
-    }
+    if (previous && previous !== target) target = markSource(block, line.id);
     const box = $("scroll"),
       bounds = box.getBoundingClientRect();
     const rect = target.getBoundingClientRect();

@@ -1,6 +1,6 @@
 {
   "name": "notetaker-assets",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "dependencies": {
     "katex": "0.17.0",

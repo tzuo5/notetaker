@@ -11,6 +11,83 @@ async function verifyDocument(id) {
       f(v, new KeyboardEvent("keydown", { key: k, code: k, keyCode: 13 })),
     );
   const tick = () => new Promise((resolve) => setTimeout(resolve, 36));
+  // Test a nested path after WebKit redraws the editor and after reopening
+  // a saved note. A synchronous check alone missed the disappearing fold.
+  {
+    const copy = example();
+    copy.id = id;
+    const first = copy.blocks[0];
+    first.lines = [
+      first.lines[0],
+      ...["### 速度", "正文", "#### 例题", "推导", "### 位移", "结论"].map(
+        (md, i) => ({ id: "part" + i, md, source: 0 }),
+      ),
+    ];
+    copy.captions[0].line = "part3";
+    Paper.sync(first);
+    display(copy);
+    const node = (i) => $("row-a").querySelector('[data-line="part' + i + '"]');
+    const toggle = (i) => node(i).querySelector(".fold-inline").click();
+    const shown = (i) => !!node(i).getClientRects().length;
+    const tocJump = (name) => {
+      $("contents").click();
+      const entry = [...$("toc").querySelectorAll("button")].find(
+        (item) => item.textContent === name,
+      );
+      check(entry, "Missing numbered TOC entry " + name);
+      entry.click();
+    };
+    toggle(2);
+    toggle(0);
+    toggle(4);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    check(
+      shown(0) &&
+        !shown(1) &&
+        !shown(2) &&
+        shown(4) &&
+        !shown(5) &&
+        !$("extras-a").offsetHeight,
+      "A collapsed section reopened during redraw",
+    );
+    tocJump("1.1.1 速度");
+    check(
+      shown(1) && shown(2) && !shown(3) && !shown(5),
+      "Navigation expanded an unrelated child or sibling",
+    );
+    first.lines[5].md = "### 位移与时间";
+    first.lines[6].md = "更新后的结论";
+    Paper.sync(first);
+    Manuscript.updateVisible();
+    await tick();
+    check(
+      !shown(5) && node(4).dataset.sectionNumber === "1.1.2",
+      "Live revision lost the fold or number",
+    );
+    $("row-a").querySelector(".fold-title").click();
+    $("chapter-c0").querySelector(".fold-title").click();
+    await persist();
+    display(await mac("load", { id }));
+    check(!shown(0), "Chapter state lost on reopen");
+    $("line-0").querySelector(".words").click();
+    await tick();
+    check(
+      shown(3) && !shown(5) && node(3).classList.contains("source-line"),
+      "Caption did not open just its ancestors",
+    );
+    check(
+      node(2).dataset.sectionNumber === "1.1.1.1" &&
+        exportMarkdown().includes("##### 1.1.1.1 例题") &&
+        exportMarkdown().includes("更新后的结论") &&
+        doc.blocks[0].lines[3].md === "#### 例题",
+      "Numbers diverged, changed the source, or removed collapsed content from export",
+    );
+    tocJump("1.1.2 位移与时间");
+    check(
+      shown(5) && $("extras-a").offsetHeight,
+      "Navigation could not expand renamed heading",
+    );
+  }
   const lesson = example();
   lesson.id = id;
   lesson.audioSource = "application";
@@ -178,6 +255,18 @@ async function verifyDocument(id) {
   insert(" ");
   insert("项目");
   check(v.state.doc.lastChild.attrs.style === "bullet", "Bullet shortcut");
+  await tick();
+  check(
+    $("row-b").querySelector("h2").dataset.sectionNumber === "1.3",
+    "Manual heading insertion did not renumber following sections",
+  );
+  $("row-a").querySelector(".fold-title").click();
+  await tick();
+  check(
+    $("row-a").querySelector(".md-bullet:last-child").offsetHeight,
+    "Fold crossed a peer heading in the same editor",
+  );
+  $("row-a").querySelector(".fold-title").click();
   check(
     new Set(b.lines.map((l) => l.id)).size === b.lines.length,
     "Duplicate line IDs",
@@ -189,10 +278,10 @@ async function verifyDocument(id) {
   );
   const md = exportMarkdown();
   check(
-    md.includes("## 速度、位移与力") &&
-      md.includes("### 新标题") &&
+    md.includes("## 1 速度、位移与力") &&
+      md.includes("### 1.2 新标题") &&
       md.includes("- 项目") &&
-      md.includes("#### 类别") &&
+      md.includes("#### 1.1.1 类别") &&
       md.includes("```js") &&
       md.includes("> 推导") &&
       md.includes('data-color="sage"'),

@@ -2009,6 +2009,7 @@ $("allnotes").onclick = () => {
 };
 function exportMarkdown(folder = "") {
   const md = ["# " + doc.title, ""];
+  const outline = doc.book && Paper.outline(doc);
   function figures(block, line) {
     for (const pic of doc.images || []) {
       if (pic.block !== block || (line && line !== pic.line)) continue;
@@ -2034,7 +2035,10 @@ function exportMarkdown(folder = "") {
       if (chapter !== b.chapter) {
         chapter = b.chapter;
         md.push(
-          "## " + doc.book.chapters.find((c) => c.id === chapter).title,
+          "## " +
+            outline.chapters.get(chapter) +
+            " " +
+            doc.book.chapters.find((c) => c.id === chapter).title,
           "",
         );
       }
@@ -2042,7 +2046,17 @@ function exportMarkdown(folder = "") {
       for (const [i, line] of [heading, ...lines].entries()) {
         const item = /^(- |\d+\. )/.test(line);
         if (!(item && list) && md.at(-1)) md.push("");
-        md.push(line.replace(/^(#{1,5}) /, "#$1 "));
+        const number = outline.blocks.get(b.id).get(b.lines[i].id)?.number;
+        // One level is reserved for the document title. Markdown stops at H6.
+        md.push(
+          number
+            ? "#".repeat(Math.min(6, number.split(".").length + 1)) +
+                " " +
+                number +
+                " " +
+                line.replace(/^#{1,6} /, "")
+            : line,
+        );
         if (b.lines[i]) figures(b.id, b.lines[i].id);
         list = item;
       }
